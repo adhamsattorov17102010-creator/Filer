@@ -20,15 +20,16 @@ Var PathBox
 Var BrowseButton
 Var ParentPath
 Var ProgramPath
+Var Updating
 RequestExecutionLevel user
 ManifestDPIAware true
 Name "Filer"
 OutFile "FilerSetup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Filer"
-; Independent streams let Setup write files directly without staging
-; the entire decompressed solid block in the user's temporary directory.
-SetCompressor lzma
-SetCompressorDictSize 16
+; One solid block shares repeated content across the Windows libraries.
+SetCompressor /SOLID lzma
+SetCompressorDictSize 128
+CRCCheck force
 SetDatablockOptimize on
 AllowSkipFiles off
 !ifdef FOLIO_SIGNED
@@ -37,10 +38,10 @@ AllowSkipFiles off
 BrandingText "Filer"
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
-VIProductVersion "6.1.0.0"
+VIProductVersion "6.2.0.0"
 VIAddVersionKey "ProductName" "Filer"
 VIAddVersionKey "FileDescription" "Filer Setup"
-VIAddVersionKey "FileVersion" "6.1.0.0"
+VIAddVersionKey "FileVersion" "6.2.0.0"
 VIAddVersionKey "LegalCopyright" "Folio contributors. AGPL-3.0-or-later"
 !define MUI_ICON "Folio\folio.ico"
 !define MUI_UNICON "Folio\folio.ico"
@@ -49,6 +50,7 @@ VIAddVersionKey "LegalCopyright" "Folio contributors. AGPL-3.0-or-later"
 !define MUI_WELCOMEPAGE_TITLE "Install or update Filer"
 !define MUI_WELCOMEPAGE_TEXT "Save your work and close Filer or Folio, including any PDF previews. Choose a standard update or a separate portable copy on the next screen.$\r$\n$\r$\nStandard setup upgrades Folio in place and keeps your settings. Your default PDF reader stays the same."
 !define MUI_WELCOMEPAGE_BUTTON "Next >"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipForUpdate
 !insertmacro MUI_PAGE_WELCOME
 Page custom ModePage ModeLeave
 !insertmacro MUI_PAGE_INSTFILES
@@ -56,6 +58,7 @@ Page custom ModePage ModeLeave
 !define MUI_FINISHPAGE_RUN_TEXT "Open Filer"
 !define MUI_FINISHPAGE_TITLE "Filer is ready"
 !define MUI_FINISHPAGE_TEXT "Installed Filer is available from Start. For a portable copy, open Filer.exe in the Filer Portable folder.$\r$\n$\r$\nChoose Menu > Workspace for layouts, language, shortcuts and more."
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipForUpdate
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -113,8 +116,14 @@ Function Browse
    ${NSD_SetText} $PathBox "$0"
  ${EndIf}
 FunctionEnd
+Function SkipForUpdate
+ ${If} $Updating == 1
+   Abort
+ ${EndIf}
+FunctionEnd
 Function ModePage
- !insertmacro MUI_HEADER_TEXT "Choose your workspace" "Filer 6.1   /   Windows x64   /   ${FOLIO_SIZE_MB} MB of program files"
+ Call SkipForUpdate
+ !insertmacro MUI_HEADER_TEXT "Choose your workspace" "Filer 6.2.0   /   Windows x64   /   ${FOLIO_SIZE_MB} MB of program files"
  nsDialogs::Create 1018
  Pop $0
  ${If} $0 == error
@@ -151,6 +160,9 @@ Function ModePage
  nsDialogs::Show
 FunctionEnd
 Function ModeLeave
+ ${If} $Updating == 1
+   Return
+ ${EndIf}
  Call RefreshMode
  ${NSD_GetState} $PreviewBox $EnablePreview
  ${NSD_GetText} $PathBox $ParentPath
@@ -191,8 +203,9 @@ Function .onInit
  StrCpy $INSTDIR "$ProgramPath"
  StrCpy $ParentPath "$DESKTOP"
  StrCpy $Portable 0
- ; In-app updates leave the normal setup UI and security prompts in place.
- ; Allow the previous process to save the session and release its mutex.
+ StrCpy $Updating 0
+ ; The app already asked for confirmation. Only reuse options for a
+ ; registered installation with a known path. Never infer portable targets.
  ${GetParameters} $3
  ClearErrors
  ${GetOptions} "$3" "/FilerPortable" $4
@@ -202,6 +215,15 @@ Function .onInit
  ClearErrors
  ${GetOptions} "$3" "/FilerUpdate" $4
  ${IfNot} ${Errors}
+   ReadRegStr $0 HKCU "${UNKEY}" "InstallLocation"
+   ${If} $Portable == 0
+   ${AndIf} $0 == $ProgramPath
+   ${AndIf} ${FileExists} "$ProgramPath\Filer.exe"
+     StrCpy $Updating 1
+   ${EndIf}
+ ${EndIf}
+ ${If} $Updating == 1
+ ${OrIf} $Portable == 1
    StrCpy $4 80
    wait_for_exit:
    System::Call 'kernel32::OpenMutexW(i 0x100000,i 0,w "Local\Folio.Desktop.Running.v1") p.r0'
@@ -220,6 +242,11 @@ Function .onInit
    StrCpy $EnablePreview 1
  ${EndIf}
  !insertmacro CheckClosed
+FunctionEnd
+Function .onInstSuccess
+ ${If} $Updating == 1
+   ExecShell "open" "$INSTDIR\Filer.exe"
+ ${EndIf}
 FunctionEnd
 Function un.onInit
  SetRegView 64
@@ -245,7 +272,7 @@ Section "Filer" Main
  ${If} $Portable == 1
   ClearErrors
   FileOpen $0 "$INSTDIR\portable.flag" w
-  FileWrite $0 "Filer Portable 6.1"
+  FileWrite $0 "Filer Portable 6.2.0"
   FileClose $0
   IfErrors portable_error
   System::Call 'kernel32::CopyFileW(w "$EXEPATH",w "$INSTDIR\InstallFiler.exe",i 1)i.r0'
@@ -292,7 +319,7 @@ Section "Filer" Main
    Delete "$SMPROGRAMS\Folio.lnk"
  ${EndIf}
  WriteRegStr HKCU "${UNKEY}" "DisplayName" "Filer"
- WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "6.1.0"
+ WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "6.2.0"
  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\Filer.exe,0"
  WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -330,6 +357,9 @@ Section "Filer" Main
  MessageBox MB_OK|MB_ICONSTOP "Could not update the program files or Start menu shortcut. Close Filer, Folio and any PDF previews, then run Setup again."
  Abort
  finished:
+ ${If} $Updating == 1
+   SetAutoClose true
+ ${EndIf}
 SectionEnd
 Section "Uninstall"
  !insertmacro DisablePreview

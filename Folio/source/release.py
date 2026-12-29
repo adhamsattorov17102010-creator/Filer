@@ -21,6 +21,16 @@ import installer
 import updatefeed as feed
 
 RELEASE_REPOSITORY = "adhamsattorov17102010-creator/Filer"
+# Public verification key embedded in the first installed Filer release.
+RELEASE_PUBLIC_KEY = "o3GUGvDJ5lMxWF6GbZ/YVe+JpfO+zOb/wAy3LZCWPlI="
+
+
+def release_channel(key, repository, version):
+    public_key = feed.b64(key.public_key().public_bytes_raw())
+    if (repository.casefold() == RELEASE_REPOSITORY.casefold()
+            and (repository != RELEASE_REPOSITORY or public_key != RELEASE_PUBLIC_KEY)):
+        raise ValueError("This repository requires its original release key and exact name.")
+    return feed.Channel(repository, public_key, version)
 
 
 def external_key(name):
@@ -96,7 +106,7 @@ def main():
     key = serialization.load_pem_private_key(encoded, getpass.getpass("Update key passphrase: ").encode())
     if not isinstance(key, Ed25519PrivateKey):
         raise ValueError("Select the original Filer update key.")
-    channel = feed.Channel(args.repo, feed.b64(key.public_key().public_bytes_raw()), args.version)
+    channel = release_channel(key, args.repo, args.version)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         tmp = Path(folder)

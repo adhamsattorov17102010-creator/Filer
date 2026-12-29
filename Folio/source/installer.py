@@ -152,8 +152,9 @@ def set_channel(app, channel):
     for filename in ("source/launcher.rc", "source/setup.nsi", "README.txt"):
         p = app / filename
         value = p.read_bytes().decode("utf-8")
-        value = value.replace("6,1,0,0", release.replace(".", ",") + ",0")
-        value = re.sub(r"(?<![.\d])6\.1(?:\.0)?(?!\d)", release, value)
+        value = re.sub(r"(?m)((?:FILE|PRODUCT)VERSION )\d+,\d+,\d+,0",
+                       lambda m: m[1] + release.replace(".", ",") + ",0", value)
+        value = re.sub(r"(?<![.\d])6\.2\.0(?!\d)", release, value)
         p.write_bytes(value.encode("utf-8"))
 
 
