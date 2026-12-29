@@ -8,9 +8,11 @@ The [user guide](Folio/README.txt) covers tools, supported formats and limitatio
 
 ## Updates
 
-Windows installers and signed release information belong together on [GitHub Releases](https://github.com/adhamsattorov17102010-creator/Filer/releases). A source checkout alone cannot update an existing installation.
+[Download the latest Windows installer](https://github.com/adhamsattorov17102010-creator/Filer/releases/latest) for Windows 10 or 11 x64. Choose the file named `FilerSetup-<version>.exe`. Setup can upgrade the standard Folio installation in place. The first Filer package has no Windows publisher signature.
 
 The first update-enabled copy must be installed manually. After that, open **Help → Check for updates** to check immediately, change the daily check setting, or review a new version. An update requires approval before download and again before opening Windows Setup. Save edits and allow active jobs to finish first.
+
+Choose **Run in background** to keep reading, or **Pause** to save progress. Open the update window again to resume, review the release notes or install. After a disconnection, Filer requests just the remaining bytes if the server supports it. Filer rechecks the complete file even if part of it came from a previous session. **Install and restart** reuses the registered installation and preview preference. Portable copies use the folder picker.
 
 Each enabled build contains its public update key and GitHub repository. The updater retrieves a signed release description, checks the product, repository and version, and verifies the installer size and SHA-256 digest before launch. The release description cannot supply an arbitrary download URL. The app can reuse the exact installer in Downloads. Ordinary Windows security checks still apply. Microsoft Authenticode and the Filer update signature are independent.
 
@@ -52,7 +54,7 @@ python -B Folio/source/installer.py --unsigned-test --output ../FilerTestSetup.e
 
 ## Maintainer release process
 
-Generate the passphrase-protected update key once on a trusted release machine. Keep a secure backup outside this repository. The same private key must sign each later release for existing clients to recognize it. Never upload it to GitHub or include it in a package.
+The official channel already has a pinned public key. Use the original signing key for future versions. For a new fork, generate a passphrase-protected update key once on a trusted release machine. Keep a secure backup outside this repository. The same private key must sign each later release for existing clients to recognize it. Never upload it to GitHub or include it in a package.
 
 ```sh
 python -B Folio/source/release.py --init-key --key ../filer-release.pem

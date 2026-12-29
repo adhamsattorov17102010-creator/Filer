@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "Folio"))
 import updatefeed as feed
-from source.release import make_metadata, external_key
+from source.release import make_metadata, external_key, release_channel, RELEASE_REPOSITORY
 
 
 class Sample:
@@ -41,6 +41,10 @@ class Sample:
 
 
 class Feed(Sample, unittest.TestCase):
+    def test_official_build_rejects_signer_change(self):
+        self.assertRaises(ValueError, release_channel, self.key, RELEASE_REPOSITORY, "6.2.0")
+        self.assertEqual(release_channel(self.key, "example/Filer", "6.9.1"), self.channel)
+
     def test_known_key_and_numeric_versions(self):
         self.assertEqual(self.item.version, "6.10.0")
         self.assertTrue(self.item.url.endswith("/releases/download/v6.10.0/FilerSetup-6.10.0.exe"))
@@ -131,6 +135,81 @@ class Feed(Sample, unittest.TestCase):
         feed.discard(p.parent)
         self.assertFalse(p.exists())
         self.assertTrue(local.exists())
+
+    def interrupt(self, head):
+        def chunks():
+            yield head
+            raise feed.Interrupted("Connection closed")
+        self.assertRaises(feed.Interrupted, self.download, chunks())
+        self.assertEqual(feed.partial_size(self.item, self.cache), len(head))
+        self.assertFalse(list(self.cache.rglob("*.exe")))
+
+    def test_resume_and_reuse_verified_package(self):
+        cut = 12001
+        self.interrupt(self.bytes[:cut])
+        with patch.object(feed, "network", return_value=[self.bytes[cut:]]) as request:
+            path = feed.acquire(self.item, self.cache, None, lambda _: None, self.cancel)
+            request.assert_called_once_with(self.item.url, self.item.size, self.cancel, start=cut)
+        self.assertEqual(path.read_bytes(), self.bytes)
+        with patch.object(feed, "network", side_effect=AssertionError("Unexpected download")):
+            self.assertEqual(feed.acquire(self.item, self.cache, None, lambda _: None, self.cancel), path)
+        feed.cleanup(self.cache, self.channel.installed)
+        self.assertTrue(path.is_file())
+        feed.cleanup(self.cache, self.next.installed)
+        self.assertFalse(path.exists())
+
+    def test_reject_corrupt_partial_and_recover_from_bad_downloads_folder(self):
+        self.interrupt(b"MZcorrupt")
+        self.assertRaises(feed.UpdateError, self.download, [self.bytes[9:]])
+        self.assertEqual(list(self.cache.iterdir()), [])
+        bad = self.directory / self.item.filename
+        bad.write_bytes(self.bytes[:-1] + b"!")
+        path = self.download(downloads=self.directory)
+        self.assertEqual(path.read_bytes(), self.bytes)
+        self.assertEqual(bad.read_bytes()[-1:], b"!")
+        path.write_bytes(b"MZinvalid")
+        self.assertIsNone(feed.cached(self.item, self.cache, self.cancel))
+        self.assertFalse(path.exists())
+
+    def test_range_response_and_full_restart(self):
+        cut = 6001
+        size = len(self.bytes)
+        class Response(io.BytesIO):
+            def __init__(self, body, status, first=0):
+                super().__init__(body)
+                self.status = status
+                self.headers = {"Content-Length": str(len(body)),
+                                "Content-Range": f"bytes {first}-{size-1}/{size}"}
+            def getheader(self, name):
+                return self.headers.get(name)
+        self.interrupt(self.bytes[:cut])
+        with patch("http.client.HTTPSConnection") as connect:
+            conn = connect.return_value
+            conn.getresponse.side_effect = [Response(self.bytes, 200), Response(self.bytes, 200)]
+            path = feed.acquire(self.item, self.cache, None, lambda _: None, self.cancel)
+            self.assertEqual(path.read_bytes(), self.bytes)
+            first, second = conn.request.call_args_list
+            self.assertEqual(first.kwargs["headers"]["Range"], f"bytes={cut}-")
+            self.assertNotIn("Range", second.kwargs["headers"])
+            feed.discard(path.parent)
+            conn.getresponse.side_effect = [Response(self.bytes[cut:], 206, cut+1),
+                                            Response(self.bytes[cut:], 206, cut)]
+            with self.assertRaisesRegex(feed.UpdateError, "range"):
+                b"".join(feed.network(self.item.url, size, self.cancel, start=cut))
+            self.assertEqual(b"".join(feed.network(self.item.url, size, self.cancel, start=cut)),
+                             self.bytes[cut:])
+
+    def test_refuse_linked_partial(self):
+        folder = feed.folder_for(self.item, self.cache)
+        folder.mkdir(parents=True)
+        saved = self.directory / "keep.pdf"
+        saved.write_bytes(b"personal document")
+        try:
+            os.link(saved, folder / "download.part")
+        except OSError:
+            self.skipTest("No hardlinks on this volume")
+        self.assertRaises(feed.UpdateError, self.download)
+        self.assertEqual(saved.read_bytes(), b"personal document")
 
     def test_temporary_files_and_neighbouring_data(self):
         seen = []
@@ -256,6 +335,93 @@ class Desktop(Sample, unittest.TestCase):
             self.wait()
             launch.assert_called_once()
             close.assert_called_once()
+
+    def test_quiet_notice_and_background_transfer(self):
+        m = self.manager
+        self.window.activateWindow()
+        self.app.processEvents()
+        with patch.object(feed, "check", return_value=self.item) as check:
+            m.scheduled()
+            self.wait()
+            self.assertTrue(m.dialog.compact)
+            self.assertFalse(m.dialog.notes.isVisible())
+            m.dialog.primary.click()
+            self.assertTrue(m.dialog.notes.isVisible())
+            self.assertFalse(m.dialog.compact)
+            self.assertEqual(check.call_count, 1)
+            self.assertTrue(m.dialog.checked.isVisible())
+        gate = threading.Event()
+        def download(*args, **kwargs):
+            yield self.bytes[:2000]
+            gate.wait(2)
+            yield self.bytes[2000:]
+        with patch.object(feed, "network", side_effect=download):
+            m.primary()
+            m.dialog.primary.click()
+            self.assertIsNone(m.dialog)
+            self.assertFalse(m.stop.is_set())
+            gate.set()
+            self.wait()
+        self.assertEqual(m.phase, "ready")
+        self.assertEqual(m.path.read_bytes(), self.bytes)
+        m.shutdown()
+        self.assertTrue(m.path.exists())
+        with patch.object(feed, "check", return_value=self.item), patch.object(feed, "network") as fetch:
+            other = self.U.Manager(self.app)
+            try:
+                other.open(self.window)
+                end = time.monotonic() + 3
+                while other.busy and time.monotonic() < end:
+                    self.app.processEvents()
+                    time.sleep(.01)
+                self.assertEqual(other.phase, "ready")
+                fetch.assert_not_called()
+            finally:
+                other.shutdown()
+                other.dialog.reject()
+                other.deleteLater()
+
+    def test_pause_resume_discard_and_recheck(self):
+        m = self.manager
+        with patch.object(feed, "check", return_value=self.item):
+            m.open(self.window)
+            self.wait()
+        written = threading.Event()
+        def slow(url, limit, cancel, start=0):
+            yield self.bytes[:1300]
+            written.set()
+            cancel.wait(2)
+            feed.check_cancel(cancel)
+        with patch.object(feed, "network", side_effect=slow):
+            m.primary()
+            self.assertTrue(written.wait(2))
+            m.secondary()
+            self.wait()
+            self.assertEqual(m.phase, "paused")
+            self.assertEqual(m.offset, 1300)
+            m.skip()
+            self.assertEqual(m.phase, "available")
+            self.assertEqual(feed.partial_size(self.item, self.cache), 0)
+            written.clear()
+            m.primary()
+            self.assertTrue(written.wait(2))
+            m.secondary()
+            self.wait()
+        with patch.object(feed, "network", return_value=[self.bytes[1300:]]):
+            m.primary()
+            self.wait()
+        self.assertEqual(m.phase, "ready")
+        m.path.write_bytes(b"altered")
+        with patch.object(self.U.W, "quit_all") as close:
+            m.primary()
+            self.wait()
+            close.assert_not_called()
+        self.assertEqual(m.phase, "available")
+        with patch.object(feed, "network", return_value=[self.bytes]):
+            m.primary()
+            self.wait()
+        self.assertEqual(m.phase, "ready")
+        self.assertEqual(m.path.read_bytes(), self.bytes)
 
     def test_no_channel_never_contacts_a_server(self):
         with patch.object(feed,"channel",return_value=None), patch.object(feed,"network") as remote:
