@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Filer</title>
+  <rect width="256" height="256" rx="48" fill="#000000"/>
+  <path fill="#00F58A" d="M72 48h80l36 36v4h-76v24h66v36h-66v60H72zM162 48h26v26z"/>
+</svg>

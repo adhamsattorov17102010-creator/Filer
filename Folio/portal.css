@@ -1,0 +1,45 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{color-scheme:light;font-family:'Segoe UI',system-ui,sans-serif;font-size:16px;line-height:1.45;color:#1c303e;background:#e9eff3;--accent:#07694d}
+body,h1,h2,p{margin:0}
+header,nav,.row{display:flex;align-items:center;gap:10px}
+header{background:#000;color:white;padding:14px max(4vw,20px);justify-content:space-between}
+header b{font-size:19px;letter-spacing:.02em}
+header span{font-size:14px;color:#9bf2c9}
+main{max-width:1420px;padding:24px min(3vw,32px);margin:auto;display:grid;gap:28px;grid-template-columns:minmax(0,1fr) minmax(300px,365px);align-items:start}
+nav{margin-bottom:16px;justify-content:space-between;flex-wrap:wrap}
+nav select{flex:1;min-width:0;text-overflow:ellipsis}
+.row{font-size:14px;flex-wrap:wrap}
+button,input,textarea,select{font:inherit;padding:10px 13px;color:inherit;background:white;border:1px solid #bfd0d8;border-radius:8px;max-width:100%}
+input,textarea,select{width:100%}
+textarea{resize:vertical;min-height:100px}
+input[type=checkbox]{width:auto;accent-color:var(--accent);margin-right:9px}
+label{display:block;font-size:15px;font-weight:500}
+label input:not([type=checkbox]){margin-top:6px}
+button{cursor:pointer;font-weight:600}
+button:hover{background:#e1f4ef}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:white}
+button.primary:hover{background:#0f5146}
+#paper{display:block;max-width:100%;margin:auto;background:white;box-shadow:0 4px 18px #19384426}
+aside{background:white;border:1px solid #d6e3e9;border-radius:15px;padding:24px;overflow-wrap:anywhere}
+#viewer[hidden]+aside{grid-column:1/-1;width:min(100%,520px);margin:6vh auto 0}
+h1{font-size:23px;letter-spacing:-.02em}
+h2{font-size:16px;margin:24px 0 8px}
+p{font-size:14px;white-space:pre-wrap}
+#note{color:#486373;margin:9px 0 18px}
+#panel{display:grid;gap:13px}
+#history p{padding:12px 0;border-top:1px solid #e2ecef}
+a{color:var(--accent);font-weight:600}
+@media(max-width:780px){main{display:block;padding:14px}aside{margin-top:18px}nav select{flex-basis:100%}nav .row{margin:auto}header{padding:13px 18px}}
+.thread{padding:14px 0;border-bottom:1px solid #d7e2e9}
+.thread small{margin-left:10px;color:#486373}
+.thread textarea{min-height:62px;margin:0 0 8px}
+.thread button{font-size:14px;padding:6px 12px;margin-right:5px}
+#history .thread p{border:none}
+details{margin:6px 0 12px}
+details a,details label{display:block;margin:12px 0}
+summary{color:#315b68;font-weight:600;cursor:pointer}
+label select{margin-top:6px}
+
+#logo{max-width:30%;height:36px;object-fit:contain;background:#fff;border-radius:5px;padding:3px}#brand{margin-right:auto;overflow-wrap:anywhere}
