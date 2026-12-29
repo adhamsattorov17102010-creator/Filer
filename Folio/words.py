@@ -497,7 +497,7 @@ Checking the installer against the signed release.|O‘rnatuvchi imzolangan vers
 Keep Filer open while the final check runs.|Tekshiruv tugaguncha Filer’ni yopmang.|Не закрывайте Filer до конца проверки.
 Cancelled. Nothing was installed.|Bekor qilindi. Hech narsa o‘rnatilmadi.|Отменено. Ничего не установлено.
 You have the latest published version.|Sizda oxirgi e’lon qilingan versiya bor.|У вас последняя опубликованная версия.
-Review the changes before downloading. Your PDFs stay on this PC.|Yuklashdan oldin o‘zgarishlarni ko‘ring. PDF fayllaringiz shu kompyuterda qoladi.|Просмотрите изменения перед загрузкой. Ваши PDF остаются на компьютере.
+Review the changes below. Your PDFs stay on this PC.|Yuklashdan oldin o‘zgarishlarni ko‘ring. PDF fayllaringiz shu kompyuterda qoladi.|Просмотрите изменения перед загрузкой. Ваши PDF остаются на компьютере.
 Create a new portable copy in Setup. Your current folder is unchanged.|O‘rnatuvchida yangi ko‘chma nusxa yarating. Joriy jild o‘zgarmaydi.|Создайте новую переносную копию. Текущая папка не изменится.
 Filer will close and open Windows Setup. Your saved tabs and settings are kept.|Filer yopiladi va o‘rnatuvchi ochiladi. Saqlangan varaqlar va sozlamalar qoladi.|Filer закроется и запустит установщик. Сохранённые вкладки и настройки останутся.
 Windows Setup is open.|O‘rnatuvchi ochildi.|Установщик открыт.
@@ -505,4 +505,23 @@ Could not authenticate this release. Nothing was installed.|Versiya haqiqiyligi 
 The installer failed verification. Nothing was installed.|O‘rnatuvchi tekshiruvdan o‘tmadi. Hech narsa o‘rnatilmadi.|Установщик не прошёл проверку. Ничего не установлено.
 Could not finish the update. Check your connection and disk space.|Yangilanish tugamadi. Internet va diskdagi bo‘sh joyni tekshiring.|Не удалось завершить обновление. Проверьте подключение и место на диске.
 This copy has no release channel. Install the first update-enabled version of Filer.|Bu nusxada yangilanish manbasi yo‘q. Yangilanishlarni qo‘llovchi ilk Filer versiyasini o‘rnating.|Канал обновлений не настроен. Установите первый выпуск Filer с поддержкой обновлений.
+"""
+
+lexicon += """
+Review update|Yangilanishni ko‘rish|Обновление подробнее
+Download paused|Yuklash to‘xtatildi|Загрузка приостановлена
+Last checked|So‘nggi tekshiruv|Последняя проверка
+Discard download|Yuklangan qismini o‘chirish|Удалить загрузку
+Pause|To‘xtatib turish|Пауза
+Pausing…|To‘xtatilmoqda…|Приостанавливаем…
+Resume|Davom ettirish|Продолжить
+Run in background|Fon rejimida yuklash|Загружать в фоне
+Install and restart|O‘rnatish va qayta ochish|Установить и перезапустить
+Keep working in Filer. You’ll be asked before installation.|Filer’da ishlashni davom ettiring. O‘rnatishdan oldin ruxsat so‘raladi.|Продолжайте работу в Filer. Перед установкой потребуется ваше согласие.
+Installer verified. Filer will close, update and reopen with your settings.|O‘rnatuvchi tekshirildi. Filer yopilib, yangilanadi va sozlamalaringiz bilan qayta ochiladi.|Установщик проверен. Filer закроется, обновится и откроется с вашими настройками.
+Saved on this device|Qurilmada saqlangan|Сохранено на этом устройстве
+Could not reach GitHub. Check your connection and try again.|GitHub bilan bog‘lanib bo‘lmadi. Internetni tekshirib, qayta urining.|Не удалось подключиться к GitHub. Проверьте соединение и повторите попытку.
+The download was interrupted.|Yuklash uzilib qoldi.|Загрузка прервана.
+No published update was found at this repository.|Bu repozitoriyda yangilanish topilmadi.|В этом репозитории пока нет опубликованных обновлений.
+Free up disk space before downloading the update.|Yangilanishdan oldin diskda joy bo‘shating.|Освободите место на диске перед загрузкой обновления.
 """

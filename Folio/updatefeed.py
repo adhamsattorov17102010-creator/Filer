@@ -8,14 +8,13 @@ import json
 import os
 import re
 import shutil
-import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-SOURCE_VERSION = "6.1.0"
+SOURCE_VERSION = "6.2.0"
 CHANNEL = Path(__file__).with_name("update-channel.json")
 MANIFEST = "Filer-update.json"
 PRODUCT = "Filer.Desktop.Windows.x64/v1"
@@ -31,6 +30,18 @@ class UpdateError(ValueError):
 
 class Cancelled(Exception):
     pass
+
+
+class Paused(Cancelled):
+    """A user requested pause, or the application is shutting down."""
+
+
+class RestartDownload(Exception):
+    """The server cannot continue the exact byte range requested."""
+
+
+class Interrupted(UpdateError):
+    """A transport failure. Only partial, non-executable data may be retained."""
 
 
 def version(s):
@@ -161,15 +172,22 @@ def check_metadata(raw, ch, highest=""):
 
 def check_cancel(cancel):
     if cancel.is_set():
+        if getattr(cancel, "pause", False):
+            raise Paused()
         raise Cancelled()
 
 
-def network(url, limit, cancel):
+def network(url, limit, cancel, start=0):
     """TLS, fixed GitHub hosts, no credentials, explicit redirects and bounded reads."""
     import http.client
     import governance
 
+    if not 0 <= start < limit:
+        raise UpdateError("Invalid download offset.")
     deadline = time.monotonic() + (45 if limit == MAX_META else 1800)
+    headers = {"User-Agent": "Filer-Windows-Updater", "Accept-Encoding": "identity"}
+    if start:
+        headers["Range"] = f"bytes={start}-"
     for _ in range(6):
         check_cancel(cancel)
         u = urlsplit(url)
@@ -179,8 +197,7 @@ def network(url, limit, cancel):
         governance.check("network", address=url)
         conn = http.client.HTTPSConnection(u.hostname, timeout=15)
         try:
-            conn.request("GET", u.path + ("?" + u.query if u.query else ""),
-                         headers={"User-Agent": "Filer-Windows-Updater", "Accept-Encoding": "identity"})
+            conn.request("GET", u.path + ("?" + u.query if u.query else ""), headers=headers)
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308):
                 next_url = response.getheader("Location")
@@ -190,25 +207,32 @@ def network(url, limit, cancel):
                 continue
             if response.status == 404:
                 raise UpdateError("No published update was found at this repository.")
-            if response.status != 200:
+            if start and response.status in (200, 416):
+                raise RestartDownload()
+            if response.status != (206 if start else 200):
                 raise UpdateError(f"GitHub returned HTTP {response.status}. Try again later.")
+            if start and response.getheader("Content-Range") != f"bytes {start}-{limit-1}/{limit}":
+                raise UpdateError("The server returned an unexpected download range.")
             length = response.getheader("Content-Length")
-            if length is not None and (not length.isdigit() or int(length) > limit):
+            if length is not None and (not length.isdigit() or int(length) > limit - start):
                 raise UpdateError("Unexpected update size.")
-            total = 0
+            total = start
             while True:
                 check_cancel(cancel)
                 if time.monotonic() > deadline:
-                    raise UpdateError("Update timed out. Please try again.")
+                    raise Interrupted("Update timed out. Please try again.")
                 block = response.read(min(256 * 1024, limit + 1 - total))
                 if not block:
-                    if length is not None and total != int(length):
-                        raise UpdateError("The download was interrupted.")
+                    if ((length is not None and total - start != int(length))
+                            or (limit != MAX_META and total != limit)):
+                        raise Interrupted("The download was interrupted.")
                     return
                 total += len(block)
                 if total > limit:
                     raise UpdateError("The download exceeded the expected size.")
                 yield block
+        except (OSError, http.client.HTTPException) as e:
+            raise Interrupted("Could not reach GitHub. Check your connection and try again.") from e
         finally:
             conn.close()
     raise UpdateError("Too many redirects while checking for updates.")
@@ -257,29 +281,119 @@ def mark_download(path, source_url):
             zone.write("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=" + source_url + "\r\n")
 
 
+def redirected(path):
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def folder_for(release, cache):
+    # Scope partial downloads to the exact installer authenticated by the feed.
+    if not re.fullmatch(r"[0-9a-f]{64}", release.sha256):
+        raise UpdateError("Invalid installer digest.")
+    folder = cache / ("filer-" + release.sha256)
+    if redirected(cache) or redirected(folder):
+        raise UpdateError("Invalid update cache location.")
+    return folder
+
+
+def regular(path):
+    return not redirected(path) and path.is_file() and path.stat().st_nlink == 1
+
+
+def partial_size(release, cache):
+    part = folder_for(release, cache) / "download.part"
+    if regular(part):
+        size = part.stat().st_size
+        if 0 < size < release.size:
+            return size
+    return 0
+
+
+def cached(release, cache, cancel):
+    """Don't trust an executable just because a previous run saved it."""
+    target = folder_for(release, cache) / release.filename
+    if regular(target):
+        try:
+            store(local_blocks(target, cancel), None, release, lambda _: None, cancel)
+        except UpdateError:
+            target.unlink(missing_ok=True)
+            return None
+        mark_download(target, release.url)
+        return target
+    return None
+
+
+def transfer(release, output, start, progress, cancel):
+    # Resume only against the signed object. Some hosts ignore Range. In that
+    # case truncate and issue a new full request, never append the whole file.
+    output.seek(start)
+    while True:
+        written = start
+        progress(start * 100 // release.size)
+        try:
+            for block in network(release.url, release.size, cancel, start=start):
+                check_cancel(cancel)
+                written += len(block)
+                if written > release.size:
+                    raise UpdateError("The installer exceeds its signed size.")
+                output.write(block)
+                progress(min(99, written * 100 // release.size))
+            return
+        except RestartDownload:
+            if not start:
+                raise UpdateError("The download could not be restarted.")
+            start = 0
+            output.seek(0)
+            output.truncate()
+
+
 def acquire(release, cache, downloads, progress, cancel):
     check_cancel(cancel)
     cache.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(cache).free < release.size + 8 * 1024**2:
-        raise UpdateError("Free up disk space before downloading the update.")
-    folder = Path(tempfile.mkdtemp(dir=cache, prefix="filer-"))
-    part = folder / "download.part"
+    folder = folder_for(release, cache)
     target = folder / release.filename
+    part = folder / "download.part"
+    saved = cached(release, cache, cancel)
+    if saved:
+        progress(100)
+        return saved
+    start = partial_size(release, cache)
+    if shutil.disk_usage(cache).free < release.size - start + 8 * 1024**2:
+        raise UpdateError("Free up disk space before downloading the update.")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if redirected(part) or redirected(target) or (part.exists() and not regular(part)):
+        raise UpdateError("Invalid update cache location.")
     try:
         existing = downloads / release.filename if downloads else None
-        if (existing and existing.is_file() and not existing.is_symlink()
-                and existing.stat().st_size == release.size):
-            blocks = local_blocks(existing, cancel)
-        else:
-            blocks = network(release.url, release.size, cancel)
-        with part.open("xb") as output:
-            store(blocks, output, release, progress, cancel)
+        if not start and part.exists():
+            part.unlink()
+        with part.open("r+b" if start else "xb") as output:
+            copied = False
+            if not start and existing and existing.is_file() and not redirected(existing):
+                # A stale or damaged installer in Downloads must not block
+                # recovery. Do not change the user's file.
+                try:
+                    if existing.stat().st_size == release.size:
+                        store(local_blocks(existing, cancel), output, release,
+                              lambda p: progress(min(99, p)), cancel)
+                        copied = True
+                except (OSError, UpdateError):
+                    output.seek(0)
+                    output.truncate()
+            if not copied:
+                transfer(release, output, start, progress, cancel)
             output.flush()
             os.fsync(output.fileno())
+        # Re-read the entire file from disk, including bytes from previous runs.
+        store(local_blocks(part, cancel), None, release, lambda _: None, cancel)
         mark_download(part, release.url)
         check_cancel(cancel)
         part.replace(target)
+        progress(100)
         return target
+    except (Interrupted, Paused):
+        if not partial_size(release, cache):
+            discard(folder)
+        raise
     except BaseException:
         discard(folder)
         raise
@@ -288,9 +402,7 @@ def acquire(release, cache, downloads, progress, cancel):
 def discard(folder):
     # Remove only our own temporary downloads, never files in Downloads.
     try:
-        if not re.fullmatch(r"filer-[a-z0-9_]{8}", folder.name) or folder.is_symlink():
-            return
-        if hasattr(folder, "is_junction") and folder.is_junction():
+        if not re.fullmatch(r"filer-(?:[a-z0-9_]{8}|[a-f0-9]{64})", folder.name) or redirected(folder):
             return
         for p in folder.iterdir():
             if re.fullmatch(r"FilerSetup-[0-9.]+\.exe|download\.part", p.name):
@@ -300,12 +412,15 @@ def discard(folder):
         pass
 
 
-def cleanup(cache):
-    if not cache.is_dir():
+def cleanup(cache, installed_version=None):
+    if not cache.is_dir() or redirected(cache):
         return
     for folder in cache.glob("filer-*"):
         try:
-            if time.time() - folder.stat().st_mtime > 86400:
+            if redirected(folder) or not folder.is_dir():
+                continue
+            used = installed_version and (folder / f"FilerSetup-{installed_version}.exe").is_file()
+            if used or time.time() - folder.stat().st_mtime > 7 * 86400:
                 discard(folder)
         except OSError:
             pass

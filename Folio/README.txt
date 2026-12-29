@@ -1,6 +1,6 @@
-FILER   /   WINDOWS DESKTOP   6.1
+FILER   /   WINDOWS DESKTOP   6.2.0
 ============================
-Run FilerSetup.exe on Windows 10 or 11 x64. Standard setup adds Filer
+Run the Filer installer on Windows 10 or 11 x64. Standard setup adds Filer
 to Start and installs the app for your Windows account in
 %LOCALAPPDATA%\Programs\Filer. Run Filer from Start after installation.
 To pin it, right-click Filer in Start and choose Pin to taskbar. The
@@ -21,8 +21,13 @@ The updater checks the signed release information, the installer size and
 its SHA-256 digest. The publisher's update key is separate from Windows
 Authenticode. The first update-enabled version must be installed manually.
 If you already have the matching installer in Downloads, Filer can reuse it.
-Save changes and finish background tasks before choosing Install and close.
-Windows Setup opens normally. Portable users should create a new separate
+Use Run in background to keep reading. Return via Help > Check for updates.
+You can pause and resume. Filer keeps interrupted downloads for up to a
+week, checks the full file again and asks before running the installer.
+Finish background jobs and save your changes in all windows first.
+Install and restart keeps your existing settings on standard installs.
+Setup displays progress and opens Filer after a successful update.
+Portable users should create a new separate
 portable folder and keep their old copy until they verify the new one.
 Development builds with no trusted channel make no online update checks.
 
