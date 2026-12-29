@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 314" width="164" height="314">
+  <title>Filer</title>
+  <rect width="164" height="314" fill="#000000"/>
+  <g fill="#00F58A">
+    <path transform="translate(18 15) scale(.5)" d="M72 48h80l36 36v4h-76v24h66v36h-66v60H72zM162 48h26v26z"/>
+    <path d="M0 303 164 139v3L0 306zm0 26 164-164v5L0 334zm0 30 164-164v10L0 369zm0 37 164-164v82H0z"/>
+  </g>
+</svg>

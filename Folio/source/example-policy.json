@@ -1,0 +1,31 @@
+{
+  "organization": "Example school",
+  "accounts": {
+    "SCHOOL\\staff": "staff",
+    "SCHOOL\\student": "reader"
+  },
+  "disabledTools": [
+    "upload",
+    "api"
+  ],
+  "disabledForRole": {
+    "reader": [
+      "team",
+      "phonescan",
+      "external",
+      "watch"
+    ]
+  },
+  "storageProviders": [
+    "OneDrive"
+  ],
+  "offline": false,
+  "allowPrivateNetwork": false,
+  "requireClientCertificates": false,
+  "clientAuthority": "",
+  "allowedParticipants": [],
+  "maxSessionMinutes": 60,
+  "auditFolder": "",
+  "groupSids": {},
+  "disableRecovery": false
+}
