@@ -22,7 +22,7 @@ import updatefeed as feed
 
 RELEASE_REPOSITORY = "adhamsattorov17102010-creator/Filer"
 # Public verification key embedded in the first installed Filer release.
-RELEASE_PUBLIC_KEY = "o3GUGvDJ5lMxWF6GbZ/YVe+JpfO+zOb/wAy3LZCWPlI="
+RELEASE_PUBLIC_KEY = "9NJG7UY0o08zDYV6jDfSO9QyqxNuyH/aSM0HrG52UZU="
 
 
 def release_channel(key, repository, version):
