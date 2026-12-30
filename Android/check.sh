@@ -26,7 +26,8 @@ android_merged_manifest=$src/AndroidManifest.xml
 android_merged_assets=$PWD/pdfbox/assets
 android_custom_package=dev.filer.reader
 CONFIG
-cp="test:$out/app.jar:pdfbox/classes.jar:$out/lib/bcutil.jar:$out/lib/bcpkix.jar:$out/lib/bcprov.jar:lib/*:$PWD/android-all-15-robolectric-12650502.jar"
+unzip -p "$out/lib/tess.aar" classes.jar >tess-classes.jar
+cp="test:tess-classes.jar:$out/app.jar:pdfbox/classes.jar:$out/lib/bcutil.jar:$out/lib/bcpkix.jar:$out/lib/bcprov.jar:lib/*:$PWD/android-all-15-robolectric-12650502.jar"
 javac -proc:none -encoding UTF-8 -cp "$cp" -d test "$src/Check.java"
 java --add-opens java.base/java.io=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED \
     -Xmx1700m -Djava.awt.headless=true -Drobolectric.offline=true \

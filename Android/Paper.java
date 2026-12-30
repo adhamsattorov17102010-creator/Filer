@@ -128,10 +128,12 @@ final class Paper extends View {
     }
     void cancel(){preview=null;active=false;count=0;picked=-1;trace.reset();invalidate();}
     void newDrawing(float[] q){
-        if(host.tool==BOX||host.tool==LINE){
+        if(host.tool==BOX||host.tool==LINE||host.tool==FIELD||host.tool==CHECK||host.tool==REDACT){
             float[] t=toPage(sx,sy);
             preview=new Mark(host.tool,host.markColor(),host.thickness());preview.turn=leaf.turn;
-            if(host.tool==BOX){preview.x=Math.min(q[0],t[0]);preview.y=Math.min(q[1],t[1]);preview.w=Math.abs(q[0]-t[0]);preview.h=Math.abs(q[1]-t[1]);}
+            if(host.tool!=LINE){preview.x=Math.min(q[0],t[0]);preview.y=Math.min(q[1],t[1]);preview.w=Math.abs(q[0]-t[0]);preview.h=Math.abs(q[1]-t[1]);
+                if(host.tool==CHECK)preview.w=preview.h=Math.min(preview.w,preview.h);
+                if(host.tool==FIELD||host.tool==CHECK)preview.text="";}
             else preview.xy=new float[]{t[0],t[1],q[0],q[1]};
         }else addPoint(q[0],q[1]);
     }
@@ -178,7 +180,12 @@ final class Paper extends View {
             if(tool==TEXT&&!dragged){int i=find(x,y);cancel();if(i>=0&&leaf.marks.get(i).type==TEXT)host.editText(leaf.marks.get(i),i);else host.addText(q[0],q[1]);return true;}
             else if(tool==RUBBER){int i=find(x,y);if(i>=0)host.removeMark(i);else host.note("Tap a mark you added in this session.");}
             else if(tool==MOVE&&picked>=0){if(dragged)host.mark(preview,picked);else host.editMark(picked);}
-            else if(tool==BOX||tool==LINE){if(dragged&&preview!=null)host.mark(preview,-1);}
+            else if(tool==BOX||tool==LINE||tool==REDACT||tool==FIELD||tool==CHECK){
+                if(dragged&&preview!=null&&(tool==LINE||(preview.h>2&&preview.w>2))){
+                    host.mark(preview,-1);
+                    if(tool==FIELD||tool==CHECK)host.note("Use Move to reposition or tap the field to set its value.");
+                }else if(tool>=REDACT)host.note("Drag across the page to draw a larger area.");
+            }
             else if(count>=2){
                 if(count==2){points[2]=points[0]+.05f;points[3]=points[1]+.05f;count=4;}
                 Mark a=new Mark(tool,host.markColor(),host.thickness());a.xy=Arrays.copyOf(points,count);a.turn=leaf.turn;host.mark(a,-1);

@@ -30,8 +30,18 @@ public final class MainActivity extends Activity {
     static final int MATCH=-1,WRAP=-2;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     SharedPreferences prefs;
+    final Workbench workbench=new Workbench(this);
+    final Updates updates=new Updates(this);
+    TextView statusText;
+    void progress(String line){runOnUiThread(()->{if(alive&&busy&&statusText!=null)statusText.setText(line);});}
+    static final class Back33 {
+        static void install(MainActivity activity){
+            activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,activity::onBackPressed);
+        }
+    }
     FrameLayout root;
     Book book;
+    Uri capture;
     final ArrayList<Book> tabs=new ArrayList<>();
     Paper paper;
     LinearLayout top,bottom,tools;
@@ -58,8 +68,11 @@ public final class MainActivity extends Activity {
         palette();
         root=new FrameLayout(this);root.setBackgroundColor(bg);setContentView(root);
         if(Build.VERSION.SDK_INT>=35)Insets35.attach(root);
+        if(Build.VERSION.SDK_INT>=33)Back33.install(this);
         worker.execute(()->clean());
         home();
+        updates.automatic();
+        if(saved!=null&&saved.getString("capture")!=null)capture=Uri.parse(saved.getString("capture"));
         Intent i=getIntent();Uri uri=null;
         if(Intent.ACTION_VIEW.equals(i.getAction()))uri=i.getData();
         if(Intent.ACTION_SEND.equals(i.getAction())){
@@ -82,17 +95,21 @@ public final class MainActivity extends Activity {
     }
     void clean(){
         long now=System.currentTimeMillis();
+        File[] oldPhotos=new File(getCacheDir(),"captures").listFiles();
+        if(oldPhotos!=null)for(File f:oldPhotos)if(now-f.lastModified()>86400000L)f.delete();
+        File update=Updates.packageFile(this);if(update.isFile()&&now-update.lastModified()>86400000L)update.delete();
         for(File dir:new File[]{getCacheDir(),new File(getCacheDir(),"shared")}){
             File[] files=dir.listFiles();if(files==null)continue;
             for(File f:files)if((f.getName().startsWith("job-")||f.getName().matches("[0-9a-f-]{36}\\.pdf"))&&now-f.lastModified()>86400000L)Book.removeTree(f);
         }
     }
     @Override public void onSaveInstanceState(Bundle out){
+        if(capture!=null)out.putString("capture",capture.toString());
         super.onSaveInstanceState(out);if(book!=null&&book.original!=null)out.putString("open",book.original.toString());
     }
     @Override public void onPause(){remember();super.onPause();}
     @Override public void onDestroy(){
-        alive=false;if(paper!=null)paper.ticket++;
+        alive=false;if(workbench.running!=null)workbench.running.stop();if(paper!=null)paper.ticket++;
         for(Book b:tabs)worker.execute(b::close);worker.shutdown();super.onDestroy();
     }
     void palette(){
@@ -151,10 +168,11 @@ public final class MainActivity extends Activity {
         busy=true;
         LinearLayout content=col();content.setGravity(Gravity.CENTER);pad(content,22,22);content.setBackground(shape(card,20));
         ProgressBar wheel=new ProgressBar(this);wheel.getIndeterminateDrawable().setTint(green);content.addView(wheel,lp(dp(30),dp(30)));
-        gap(content,16);content.addView(label(status,15,ink,true));
+        gap(content,16);statusText=label(status,15,ink,true);statusText.setGravity(Gravity.CENTER);content.addView(statusText);
         FrameLayout veil=new FrameLayout(this);veil.setBackgroundColor(0x55000000);veil.setClickable(true);
-        if(cancel!=null){gap(content,10);content.addView(pill("Stop",tint,green,()->{}));View v=content.getChildAt(content.getChildCount()-1);v.setOnClickListener(b->cancel.set(true));}
-        veil.addView(content,new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.CENTER));
+        if(cancel!=null){gap(content,10);content.addView(pill("Stop",tint,green,()->{}));View v=content.getChildAt(content.getChildCount()-1);v.setOnClickListener(b->{cancel.set(true);if(workbench.running!=null)workbench.running.stop();progress("Stopping…");v.setEnabled(false);});}
+        int dialogWidth=Math.min(dp(292),Math.max(dp(180),getResources().getDisplayMetrics().widthPixels-dp(36)));
+        veil.addView(content,new FrameLayout.LayoutParams(dialogWidth,WRAP,Gravity.CENTER));
         Runnable show=()->{if(alive&&busy)root.addView(veil,new FrameLayout.LayoutParams(MATCH,MATCH));};
         root.postDelayed(show,160);
         worker.execute(()->{
@@ -182,7 +200,8 @@ public final class MainActivity extends Activity {
         TextView pick=pill("Browse files",mint,0xff092d20,()->pick(OPEN));hero.addView(pick,lp(MATCH,dp(46)));
         tap(hero,0xff092d20,24,()->pick(OPEN));l.addView(hero,lp(MATCH,WRAP));
         gap(l,13);LinearLayout actions=row();
-        action(actions,"new","Blank PDF",this::blankDoc);gap(actions,9);
+        action(actions,"new","New PDF",this::blankDoc);gap(actions,9);
+        action(actions,"scan","Scan",this::camera);gap(actions,9);
         action(actions,"photo","Photos",()->pick(PHOTOS));gap(actions,9);
         action(actions,"merge","Merge",()->pick(COMBINE));l.addView(actions);
         if(!tabs.isEmpty()){
@@ -210,7 +229,7 @@ public final class MainActivity extends Activity {
     void action(LinearLayout row,String key,String name,Runnable on){
         LinearLayout a=col();a.setGravity(Gravity.CENTER);tap(a,card,17,on);
         a.addView(new Icons(this,key,green,23),lp(dp(27),dp(27)));gap(a,7);
-        TextView t=label(name,13,ink,true);t.setGravity(Gravity.CENTER);a.addView(t);row.addView(a,new LinearLayout.LayoutParams(0,dp(86),1));
+        TextView t=label(name,13,ink,true);t.setGravity(Gravity.CENTER);a.addView(t,lp(WRAP,WRAP));row.addView(a,new LinearLayout.LayoutParams(0,dp(86),1));
     }
     void fileRow(LinearLayout l,String name,String info,String icon,Runnable open,Runnable detail){
         LinearLayout r=row();r.setPadding(dp(13),dp(9),dp(3),dp(9));tap(r,card,15,open);
@@ -220,14 +239,15 @@ public final class MainActivity extends Activity {
         l.addView(r,lp(MATCH,WRAP));gap(l,7);
     }
     void preferences(){
-        menu("Filer for Android",new String[]{dark?"Use light theme":"Use dark theme","Open the sample PDF","Releases on GitHub","About and licenses"},i->{
+        menu("Filer for Android",new String[]{dark?"Use light theme":"Use dark theme","Open the sample PDF","Updates","Privacy","About and licenses"},i->{
             if(i==0)theme();if(i==1)sample();
-            if(i==2)startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/adhamsattorov17102010-creator/Filer/releases")));
-            if(i==3)about();
+            if(i==2)updates.options();
+            if(i==3)try(Scanner in=new Scanner(getAssets().open("PRIVACY.md"),"UTF-8")){in.useDelimiter("\\A");readText("Privacy",in.next());}catch(IOException e){error(e);}
+            if(i==4)about();
         });
     }
     void about(){
-        dialog("Filer 1.0.0").setMessage("A local PDF reader and editor for Android. No account or internet connection is required. Saves create a separate copy.\\n\\nSigning adds your handwriting. It does not create a digital certificate. A highlight or shape does not permanently redact text.".replace("\\n","\n"))
+        dialog("Filer "+Updates.VERSION).setMessage("PDF reading, editing and recognition work offline. Use Save a copy to keep your work.\n\nThe Sign tool adds handwriting. Use PDF tools for certificate signatures and redaction. Check exported pages before sharing.")
             .setPositiveButton("Close",null).setNeutralButton("Licenses",(d,i)->{
                 try(Scanner in=new Scanner(getAssets().open("NOTICE.txt"),"UTF-8")){in.useDelimiter("\\A");readText("Open source licenses",in.next());}catch(IOException e){error(e);}
             }).show();
@@ -302,6 +322,33 @@ public final class MainActivity extends Activity {
             File pdf=b.export(p);b.start(b.readFile(pdf,null,""),false);return b;
         },this::activate);
     }
+    void camera(){
+        if(!room())return;
+        try{
+            capture=ShareProvider.createPhoto(this);
+            Intent intent=new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                .putExtra(android.provider.MediaStore.EXTRA_OUTPUT,capture)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.setClipData(ClipData.newRawUri("Scan",capture));startActivityForResult(intent,82);
+        }catch(Exception e){
+            File file=ShareProvider.photo(this,capture);if(file!=null)file.delete();capture=null;
+            dialog("Camera unavailable").setMessage("You can create a PDF from existing photos and then use Scan & OCR.")
+              .setNegativeButton("Close",null).setPositiveButton("Photos",(d,i)->pick(PHOTOS)).show();
+        }
+    }
+    void captured(int result){
+        Uri photo=capture;capture=null;if(photo==null)return;
+        revokeUriPermission(photo,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        File file=ShareProvider.photo(this,photo);
+        if(file==null)return;
+        if(result!=RESULT_OK||file.length()==0){file.delete();if(result==RESULT_OK)note("The camera did not save a photo.");return;}
+        task("Preparing scan…",()->{
+            Book b=new Book(this,"Scan.pdf");
+            try{b.start(b.photoPages(Collections.singletonList(photo)),true);return b;}
+            catch(Throwable e){b.close();throw e;}
+            finally{file.delete();}
+        },b->{activate(b);note("Review your scan. Use Tools for offline OCR.");});
+    }
     void pick(int request){
         if((request==OPEN||request==COMBINE||request==PHOTOS)&&!room())return;
         boolean image=request==PHOTOS||request==PLACE||request==ADD_PHOTOS;
@@ -313,6 +360,11 @@ public final class MainActivity extends Activity {
     void persist(Uri u){try{getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==82){captured(result);return;}
+        if(request==81){
+            Updates.Release r=updates.waiting;updates.waiting=null;
+            if(r!=null&&getPackageManager().canRequestPackageInstalls())updates.confirm(r);return;
+        }
         if(result!=RESULT_OK||data==null){if(request==WRITE)clearExport();return;}
         if(request==WRITE){if(data.getData()!=null)writeTo(data.getData());else clearExport();return;}
         ArrayList<Uri> list=new ArrayList<>();ClipData choices=data.getClipData();
@@ -444,16 +496,22 @@ public final class MainActivity extends Activity {
             formats.addView(style,lp(WRAP,dp(34)));addIcon(formats,"check","Return to reading",()->select(HAND));
             bottom.addView(formats,lp(MATCH,dp(44)));
             HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);
-            tools=row();pad(tools,6,4);rail.addView(tools);bottom.addView(rail,lp(MATCH,dp(68)));
+            tools=row();pad(tools,3,4);rail.addView(tools);
+            LinearLayout railBody=row();
+            LinearLayout all=col();all.setGravity(Gravity.CENTER);all.setContentDescription("PDF tools");
+            all.addView(new Icons(this,"all",dark?0xff062719:Color.WHITE,21),lp(dp(26),dp(25)));gap(all,2);
+            all.addView(label("Tools",11,dark?0xff062719:Color.WHITE,true),lp(WRAP,WRAP));tap(all,green,14,workbench::tools);
+            gap(railBody,6);railBody.addView(all,lp(dp(52),dp(56)));gap(railBody,2);
+            railBody.addView(rail,new LinearLayout.LayoutParams(0,dp(68),1));bottom.addView(railBody,lp(MATCH,dp(68)));
             toolButtons.clear();
-            String[] names={"Read","Pen","Highlight","Text","Box","Sign","Image","Move","Erase","Line"};
-            String[] glyphs={"book","pen","highlight","text","box","sign","photo","move","erase","line"};
-            for(int k:new int[]{HAND,PEN,HILITE,TEXT,INK,MOVE,RUBBER,BOX,LINE,PHOTO}){
+            String[] names={"Read","Pen","Highlight","Text","Box","Sign","Image","Move","Erase","Line","Redact","Field","Check","Edit text","OCR"};
+            String[] glyphs={"book","pen","highlight","text","box","sign","photo","move","erase","line","redact","field","tick","replace","scan"};
+            for(int k:new int[]{HAND,PEN,HILITE,TEXT,INK,MOVE,RUBBER,BOX,LINE,PHOTO,REPLACE,SCAN,FIELD,CHECK,REDACT}){
                 LinearLayout item=col();item.setGravity(Gravity.CENTER);
                 item.addView(new Icons(this,glyphs[k],ink,21),lp(dp(26),dp(25)));gap(item,2);
-                item.addView(label(names[k],11,ink,true));item.setContentDescription(names[k]);item.setTooltipText(names[k]);
-                tools.addView(item,lp(dp(k==HILITE?74:57),dp(57)));toolButtons.put(k,item);
-                tap(item,0,13,()->select(k));
+                item.addView(label(names[k],11,ink,true),lp(WRAP,WRAP));item.setContentDescription(names[k]);item.setTooltipText(names[k]);
+                tools.addView(item,lp(dp(k==HILITE?74:k==REPLACE?66:57),dp(57)));toolButtons.put(k,item);
+                tap(item,0,13,()->pickTool(k));
             }
         }else formatRow=null;
         if(book.locked)tool=HAND;select(tool);
@@ -487,19 +545,28 @@ public final class MainActivity extends Activity {
             paper.setZoom(z,paper.getWidth()/2f,paper.getHeight()/2f);
         });
     }
+    void pickTool(int k){if(k==REDACT)workbench.redact();else select(k);}
     void select(int k){
-        if(k==PHOTO){pick(PLACE);return;}tool=k;
+        if(k==PHOTO){pick(PLACE);return;}
+        if(k==REPLACE){workbench.replace();return;}
+        if(k==SCAN){workbench.scan();return;}
+        if((k==FIELD||k==CHECK)&&PdfTools.hasRedaction(book.state.pages)){note("Redaction flattens fillable fields.");return;}
+        tool=k;
         if(paper!=null)paper.cancel();
         if(formatRow==null)return;
+        if(toolButtons.containsKey(k)){
+            View chosen=toolButtons.get(k);
+            chosen.post(()->{if(chosen.isAttachedToWindow())chosen.requestRectangleOnScreen(new Rect(0,0,chosen.getWidth(),chosen.getHeight()),false);});
+        }
         for(int key:toolButtons.keySet()){
             LinearLayout item=(LinearLayout)toolButtons.get(key);boolean chosen=key==k;
-            item.setSelected(chosen);tap(item,chosen?tint:0,13,()->select(key));
+            item.setSelected(chosen);tap(item,chosen?tint:0,13,()->pickTool(key));
             Icons icon=(Icons)item.getChildAt(0);icon.tint=chosen?green:muted;icon.invalidate();
             ((TextView)item.getChildAt(2)).setTextColor(chosen?green:muted);
         }
-        String[] hints={"","Draw on the page","Drag over a line","Tap to type or edit","Drag to draw a box","Write your signature","","Drag a mark or tap to edit","Tap a mark to remove it","Drag to draw a line"};
+        String[] hints={"","Draw on the page","Drag over a line","Tap to type or edit","Drag to draw a box","Write your signature","","Drag a mark or tap to edit","Tap a mark to remove it","Drag to draw a line","Cover information to remove","Drag to add a text field","Drag to place a checkbox"};
         modeLabel.setText(hints[k]);formatRow.setVisibility(k==HAND?View.GONE:View.VISIBLE);
-        ((LinearLayout)formatRow).getChildAt(1).setVisibility(k==MOVE||k==RUBBER?View.GONE:View.VISIBLE);
+        ((LinearLayout)formatRow).getChildAt(1).setVisibility(k==MOVE||k==RUBBER||k>=REDACT?View.GONE:View.VISIBLE);
     }
     int markColor(){return tool==HILITE?highlightHue:textHue;}
     float thickness(){return tool==HILITE?highWidth:tool==TEXT?fontSize:stroke;}
@@ -598,6 +665,8 @@ public final class MainActivity extends Activity {
     }
     void editMark(int i){
         Mark a=book.state.page().marks.get(i);boolean t=a.type==TEXT;
+        if(a.type==FIELD||a.type==CHECK){menu("Form field",new String[]{a.type==CHECK?"Toggle check":"Set value","Remove"},n->{if(n==0)workbench.configure(a,i);else removeMark(i);});return;}
+        if(a.type==REDACT){menu("Redaction",new String[]{"Remove region"},n->removeMark(i));return;}
         menu("Selected mark",t?new String[]{"Edit text","Larger","Smaller","Remove"}:new String[]{"Larger","Smaller","Remove"},which->{
             if(t&&which==0){editText(a,i);return;}
             int action=which-(t?1:0);if(action==2){removeMark(i);return;}
@@ -641,7 +710,7 @@ public final class MainActivity extends Activity {
             int first=start;query=term;Book b=book;AtomicBoolean stop=new AtomicBoolean();
             task("Searching pages…",()->b.find(b.state.pages,first,term,stop),index->{
                 if(stop.get())return;
-                if(index<0){note("No matching text. Image-only scans need OCR.");return;}
+                if(index<0){dialog("No match").setMessage("Image-only pages may need text recognition.").setPositiveButton("Scan & OCR",(d,i)->workbench.scan()).setNegativeButton("Close",null).show();return;}
                 pageAtSearch=index;go(index);note("Found on page "+(index+1)+". Search again for the next page.");
             },this::error,stop);
         });
@@ -658,10 +727,11 @@ public final class MainActivity extends Activity {
     void more(){
         String nightMode=night?"Light paper":"Dark paper",themeName=dark?"Light interface":"Dark interface";
         String[] items=book.locked?new String[]{"Switch documents",nightMode,themeName,"Close PDF"}:
-            new String[]{"Switch documents","Share PDF","Print","Export page as PNG","Extract pages","Add pages","Page text",nightMode,themeName,"Close PDF"};
+            new String[]{"PDF tools","Switch documents","Share PDF","Print","Export page as PNG","Extract pages","Add pages","Page text",nightMode,themeName,"Close PDF"};
         menu("Document",items,i->{
             String item=items[i];
-            if(item.equals("Switch documents"))switchDoc();
+            if(item.equals("PDF tools"))workbench.tools();
+            else if(item.equals("Switch documents"))switchDoc();
             else if(item.equals("Close PDF"))closeBook();
             else if(item.equals(nightMode)){night=!night;prefs.edit().putBoolean("night",night).apply();paper.setBackgroundColor(night?0xff080b0a:desk);paper.invalidate();}
             else if(item.equals(themeName))theme();
@@ -793,7 +863,7 @@ public final class MainActivity extends Activity {
     void save(List<Leaf> selection,boolean after){
         Book b=book;if(b==null||b.locked)return;
         Book.Frame snapshot=b.state;ArrayList<Leaf> pages=new ArrayList<>(selection==null?snapshot.pages:selection);
-        String name=Book.stem(b.title)+(selection==null?" - edited.pdf":" - pages.pdf");
+        String name=Book.stem(b.title)+(PdfTools.hasRedaction(b.state.pages)?" - redacted.pdf":selection==null?" - edited.pdf":" - pages.pdf");
         task("Preparing PDF…",()->b.export(pages),file->chooseDestination(file,b,snapshot,name,"application/pdf",selection==null,after));
     }
     void png(){

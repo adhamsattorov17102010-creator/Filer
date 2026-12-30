@@ -33,6 +33,13 @@ final class Icons extends View {
             case "pen":data="M4 15 L16 3 Q17 2 18 3 L21 6 L8 19 L3 20 Z M13 6 L18 10 M3 15 L8 19";break;
             case "highlight":data="M7 12 L16 3 L22 9 L13 18 L7 12 M11 16 L7 20 L4 17 L8 13 M2 21 L14 21";break;
             case "text":data="M4 8 L4 4 L20 4 L20 8 M12 4 L12 20 M8 20 L16 20";break;
+            case "all":data="M3 3 L10 3 L10 10 L3 10 Z M14 7 L18 3 L22 7 L18 11 Z M3 14 L10 14 L10 21 L3 21 Z O18 17.5 3.5";break;
+            case "replace":data="M3 4 L14 4 M8.5 4 L8.5 17 M5 17 L11 17 M12 21 L13 17 L20 10 L23 13 L16 20 Z";break;
+            case "scan":data="M3 9 L3 4 L8 4 M16 4 L21 4 L21 9 M3 15 L3 20 L8 20 M16 20 L21 20 L21 15 M7 9 L17 9 M7 12 L17 12 M7 15 L13 15";break;
+            case "redact":data="M3 5 L18 5 M3 10 L21 10 L21 14 L3 14 Z M3 19 L14 19 M4 12 L20 12";break;
+            case "field":data="M3 5 L21 5 L21 19 L3 19 Z M7 9 L7 15 M10 12 L17 12";break;
+            case "tick":data="M3 3 L21 3 L21 21 L3 21 Z M7 12 L10 15 L17 8";break;
+            case "cert":data="O12 9 6 M8 14 L6 22 L12 19 L18 22 L16 14 M9 9 L11 11 L15 7";break;
             case "box":data="M3 4 L21 4 L21 20 L3 20 Z";break;
             case "line":data="M4 20 L20 4 O4 20 1 O20 4 1";break;
             case "sign":data="M2 17 C8 15 17 1 11 3 C5 5 2 21 9 18 L15 11 Q11 19 17 15 Q19 14 22 15 M3 21 L21 21";break;

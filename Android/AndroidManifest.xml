@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.filer.reader" android:versionCode="1" android:versionName="1.0.0">
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    package="dev.filer.reader" android:versionCode="2" android:versionName="1.1.0">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application android:label="Filer" android:icon="@mipmap/filer" android:roundIcon="@mipmap/filer"
         android:allowBackup="false" android:usesCleartextTraffic="false"
         android:resizeableActivity="true" android:theme="@style/FilerTheme"
-        android:supportsRtl="false" android:enableOnBackInvokedCallback="false">
+        android:supportsRtl="false" android:enableOnBackInvokedCallback="true" android:extractNativeLibs="true">
         <activity android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode|screenLayout|density|fontScale"
             android:windowSoftInputMode="adjustResize">

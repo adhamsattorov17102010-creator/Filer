@@ -28,6 +28,7 @@ import java.util.*;
 /** One document, with non-destructive page order and mark history. Heavy I/O runs on the worker. */
 final class Book implements Closeable {
     static final int HAND=0, PEN=1, HILITE=2, TEXT=3, BOX=4, INK=5, PHOTO=6, MOVE=7, RUBBER=8, LINE=9;
+    static final int REDACT=10,FIELD=11,CHECK=12,REPLACE=13,SCAN=14;
     static final int MAX_PAGES=5000;
     final Context ctx;
     final File dir;
@@ -82,6 +83,20 @@ final class Book implements Closeable {
         }
         void paint(Canvas c,Paint p){
             p.reset();p.setAntiAlias(true);p.setFilterBitmap(true);p.setColor(color);
+            if(type==REDACT){p.setColor(Color.BLACK);p.setAntiAlias(false);c.drawRect(x-1,y-1,x+w+1,y+h+1,p);return;}
+            if(type==FIELD||type==CHECK){
+                p.setColor(0x221777ee);c.drawRect(bounds(),p);
+                p.setColor(0xff2864ae);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);
+                c.drawRect(bounds(),p);p.setStyle(Paint.Style.FILL);
+                if(type==CHECK&&"Yes".equals(text)){
+                    p.setStrokeWidth(Math.max(1,h*.08f));c.drawLine(x+w*.2f,y+h*.48f,x+w*.43f,y+h*.76f,p);
+                    c.drawLine(x+w*.43f,y+h*.76f,x+w*.86f,y+h*.2f,p);
+                }else if(type==FIELD&&text!=null){
+                    p.setTextSize(Math.min(h*.6f,Math.min(16,w/Math.max(.6f,text.length()*.57f))));
+                    c.save();c.clipRect(bounds());c.drawText(text,x+2,y+h*.72f,p);c.restore();
+                }
+                return;
+            }
             if(type==PHOTO){p.setAlpha(255);c.drawBitmap(image,null,bounds(),p);return;}
             if(type==TEXT){
                 p.setTextSize(width);p.setTypeface(Typeface.SANS_SERIF);
@@ -97,10 +112,12 @@ final class Book implements Closeable {
         }
     }
     static class Leaf {
+        Scan.Layer scan;
+        boolean redacted(){for(Mark m:marks)if(m.type==REDACT)return true;return false;}
         Source source;int number,turn;float width,height;
         ArrayList<Mark> marks=new ArrayList<>();
         Leaf(Source s,int n,float w,float h){source=s;number=n;width=w;height=h;}
-        Leaf copy(){Leaf p=new Leaf(source,number,width,height);p.turn=turn;p.marks.addAll(marks);return p;}
+        Leaf copy(){Leaf p=new Leaf(source,number,width,height);p.turn=turn;p.scan=scan;p.marks.addAll(marks);return p;}
         float viewWidth(){return turn%2==0?width:height;}
         float viewHeight(){return turn%2==0?height:width;}
     }
@@ -254,8 +271,9 @@ final class Book implements Closeable {
     }
     static void overlay(Leaf p,Canvas c,int omit){
         Paint brush=new Paint();
-        for(int i=0;i<p.marks.size();i++)if(i!=omit){
-            Mark a=p.marks.get(i);c.save();c.concat(turnMatrix(p,a.turn,p.turn));a.paint(c,brush);c.restore();
+        for(int pass=0;pass<2;pass++)for(int i=0;i<p.marks.size();i++)if(i!=omit){
+            Mark a=p.marks.get(i);if((a.type==REDACT)!=(pass==1))continue;
+            c.save();c.concat(turnMatrix(p,a.turn,p.turn));a.paint(c,brush);c.restore();
         }
     }
     /** Some graphics backends store B,G,R,A. PDFBox's raw decoder writes R,G,B,A bytes. */
@@ -302,6 +320,7 @@ final class Book implements Closeable {
             Bitmap m=Bitmap.createBitmap(b,0,0,w,h,rotate,true);
             if(m!=b)b.recycle();b=m;
         }
+        if(!b.isMutable()){Bitmap m=b.copy(Bitmap.Config.ARGB_8888,true);b.recycle();b=m;}
         Canvas c=new Canvas(b);c.scale(b.getWidth()/p.viewWidth(),b.getHeight()/p.viewHeight());overlay(p,c,-1);
         return b;
     }
@@ -330,6 +349,11 @@ final class Book implements Closeable {
     static class Pen {
         final PDDocument doc;PDType0Font font;
         Pen(PDDocument d){doc=d;}
+        void ensureFont()throws IOException{
+            if(font==null)try(InputStream in=com.tom_roush.pdfbox.android.PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf")){
+                font=PDType0Font.load(doc,in,true);
+            }
+        }
         void mark(PDPageContentStream out,PDPage page,Mark m)throws IOException {
             out.saveGraphicsState();
             try{
@@ -339,9 +363,7 @@ final class Book implements Closeable {
                     PDImageXObject im=LosslessFactory.createFromImage(doc,m.image);
                     out.drawImage(im,m.x,m.y+m.h,m.w,-m.h);
                 }else if(m.type==TEXT){
-                    if(font==null)try(InputStream in=com.tom_roush.pdfbox.android.PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf")){
-                        font=PDType0Font.load(doc,in,true);
-                    }
+                    ensureFont();
                     boolean ok=true;
                     try{font.getStringWidth(m.text.replace("\n"," "));}catch(IllegalArgumentException e){ok=false;}
                     if(ok){
@@ -391,11 +413,12 @@ final class Book implements Closeable {
     File export(List<Leaf> pages)throws IOException{
         if(locked)throw new IOException("This document is open for reading only.");
         if(pages.isEmpty())throw new IOException("Select at least one page.");
+        if(PdfTools.hasRedaction(pages)||PdfTools.hasRedaction(state.pages))return PdfTools.flatten(this,pages);
         boolean whole=intact(pages);
         File file=File.createTempFile("output-",".pdf",dir);
         Map<Source,PDDocument> loaded=new HashMap<>();
         try(PDDocument dest=whole?load(pages.get(0).source.file,""):new PDDocument(MemoryUsageSetting.setupMixed(16*1024*1024).setTempDir(dir))){
-            Pen pen=new Pen(dest);int index=0;
+            Pen pen=new Pen(dest);int index=0,serial=0;
             for(Leaf p:pages){
                 if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
                 PDPage page;
@@ -407,11 +430,13 @@ final class Book implements Closeable {
                     PDPage src=input.getPage(p.number);
                     page=dest.importPage(src);page.setResources(privateResources(src.getResources()));
                 }
-                if(!p.marks.isEmpty()){
+                if(!p.marks.isEmpty()||p.scan!=null){
                     if(whole)page.setResources(privateResources(page.getResources()));
                     try(PDPageContentStream stream=new PDPageContentStream(dest,page,PDPageContentStream.AppendMode.APPEND,true,true)){
-                        for(Mark a:p.marks)pen.mark(stream,page,a);
+                        if(p.scan!=null)p.scan.write(pen,page,stream);
+                        for(Mark a:p.marks)if(a.type!=FIELD&&a.type!=CHECK)pen.mark(stream,page,a);
                     }
+                    for(Mark a:p.marks)if(a.type==FIELD||a.type==CHECK)PdfTools.addWidget(dest,page,a,++serial);
                 }
                 if(p.turn!=0)page.setRotation((page.getRotation()+90*p.turn)%360);
                 index++;
@@ -425,6 +450,7 @@ final class Book implements Closeable {
         return file;
     }
     String text(Leaf p)throws IOException{
+        if(p.redacted())throw new IOException("Text is disabled on pages with pending redactions.");
         StringBuilder b=new StringBuilder();
         if(p.source!=null&&!locked){
             try(PDDocument input=load(p.source.file,"")){
@@ -433,7 +459,8 @@ final class Book implements Closeable {
                 strip.setSortByPosition(true);b.append(strip.getText(input));
             }
         }
-        for(Mark m:p.marks)if(m.type==TEXT)b.append('\n').append(m.text);
+        if(p.scan!=null)b.append('\n').append(p.scan.text);
+        for(Mark m:p.marks)if(m.type==TEXT||m.type==FIELD)b.append('\n').append(m.text);
         return b.toString().trim();
     }
     int find(List<Leaf> pages,int start,String query,java.util.concurrent.atomic.AtomicBoolean cancel)throws IOException{
@@ -442,7 +469,9 @@ final class Book implements Closeable {
         try{
             for(int i=0;i<count&&!cancel.get();i++){
                 int at=(start+i)%count;Leaf page=pages.get(at);
-                for(Mark a:page.marks)if(a.type==TEXT&&a.text.toLowerCase(Locale.ROOT).contains(term))return at;
+                if(page.redacted())continue;
+                if(page.scan!=null&&page.scan.text.toLowerCase(Locale.ROOT).contains(term))return at;
+                for(Mark a:page.marks)if((a.type==TEXT||a.type==FIELD)&&a.text.toLowerCase(Locale.ROOT).contains(term))return at;
                 if(page.source==null)continue;
                 if(current!=page.source){
                     if(input!=null)input.close();current=page.source;input=load(current.file,"");

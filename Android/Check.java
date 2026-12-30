@@ -214,4 +214,171 @@ public class Check {
     assertThrows(FileNotFoundException.class,()->provider.openFile(Uri.parse("content://dev.filer.reader.files/../other.pdf"),"r"));
     assertThrows(FileNotFoundException.class,()->provider.openFile(Uri.parse("content://dev.filer.reader.files/anything"),"w"));
   }
+  static void saveFixture(File f,String name)throws Exception{
+    java.nio.file.Files.copy(f.toPath(),new File(name).toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+  }
+  @Test public void paragraphEdit()throws Exception{
+    try(Book b=new Book(ctx,"simple.pdf")){
+      Leaf p=blank();p.marks.add(MainActivity.sampleLine("First line here\nNext line here",31,70,18,Color.BLACK));
+      p.marks.add(MainActivity.sampleLine("Keep me",50,200,18,Color.BLACK));
+      File f=b.export(Arrays.asList(p));b.start(b.readFile(f,null,""),false);
+      List<Paragraphs.Block> parts=Paragraphs.get(b,b.state.page(),true);
+      assertEquals(2,parts.size());assertEquals("First line here\nNext line here",parts.get(0).value);
+      b.commit(Paragraphs.replace(b,parts.get(0),"Edited paragraph"));
+      assertFalse(b.text(b.state.page()).contains("First"));assertTrue(b.text(b.state.page()).contains("Keep me"));
+      File newFile=b.export(b.state.pages);saveFixture(newFile,"paragraph.pdf");
+      String after=b.text(b.readFile(newFile,null,"").get(0));
+      assertTrue(after.contains("Edited"));assertTrue(after.contains("Keep me"));assertFalse(after.contains("Next line"));
+      b.undo();assertTrue(b.text(b.state.page()).contains("First"));assertFalse(b.dirty());
+      b.redo();assertTrue(b.text(b.state.page()).contains("Edited"));
+    }
+  }
+  @Test public void redactedExport()throws Exception{
+    try(Book b=new Book(ctx,"secret.pdf")){
+      Leaf p=blank();p.marks.add(MainActivity.sampleLine("Secret559",50,40,28,Color.BLACK));
+      File orig=b.export(Arrays.asList(p,blank()));
+      b.start(b.readFile(orig,null,""),false);
+      Mark red=new Mark(REDACT,0,2);red.x=45;red.y=25;red.w=230;red.h=75;
+      b.changedPage().marks.add(red);b.turn(0);assertThrows(IOException.class,()->b.text(b.state.page()));
+      assertEquals(-1,b.find(b.state.pages,0,"Secret559",new AtomicBoolean()));
+      File safe=b.export(b.state.pages);saveFixture(safe,"redacted.pdf");
+      try(PDDocument checked=b.load(safe,"")){
+        assertTrue(new com.tom_roush.pdfbox.text.PDFTextStripper().getText(checked).trim().isEmpty());
+        assertEquals(2,checked.getNumberOfPages());
+        assertNull(checked.getDocumentCatalog().getNames());
+        assertEquals(0,checked.getPage(0).getAnnotations().size());
+      }
+      Leaf page=b.readFile(safe,null,"").get(0);Bitmap rendered=Book.render(page,842,600000,true);
+      assertTrue(Color.red(rendered.getPixel(790,90))<18);assertTrue(Color.red(rendered.getPixel(300,220))>230);
+      b.undo();b.undo();assertTrue(b.text(b.state.page()).contains("Secret559"));
+    }
+  }
+  @Test public void formLifecycle()throws Exception{
+    try(Book b=new Book(ctx,"form.pdf")){
+      Leaf p=blank();Mark text=new Mark(FIELD,0,1);text.x=80;text.y=94;text.w=220;text.h=36;text.text="Test";
+      Mark tick=new Mark(CHECK,0,1);tick.x=80;tick.y=150;tick.w=28;tick.h=28;tick.text="Off";
+      p.marks.add(text);p.marks.add(tick);
+      b.start(b.readFile(b.export(Arrays.asList(p)),null,""),false);
+      List<PdfTools.Field> fields=PdfTools.fields(b);assertEquals(2,fields.size());assertEquals("Test",fields.get(0).value);
+      b.commit(PdfTools.fill(b,fields.get(0).name,"Study notes"));b.commit(PdfTools.fill(b,fields.get(1).name,"Yes"));
+      File saved=b.export(b.state.pages);saveFixture(saved,"checked.pdf");
+      b.start(b.readFile(saved,null,""),false);fields=PdfTools.fields(b);
+      assertEquals("Study notes",fields.get(0).value);assertEquals("Yes",fields.get(1).value);
+      b.commit(PdfTools.fill(b,fields.get(1).name,"Off"));
+      assertEquals("Off",PdfTools.fields(b).get(1).value);b.undo();assertEquals("Yes",PdfTools.fields(b).get(1).value);
+    }
+  }
+  @Test public void ocrLayer()throws Exception{
+    try(Book b=new Book(ctx,"scanned.pdf")){
+      b.start(Arrays.asList(blank(),blank()),false);ArrayList<Scan.Word> words=new ArrayList<>();
+      words.add(new Scan.Word("Filer",70,54,55,15,0));words.add(new Scan.Word("notes",142,54,55,15,0));
+      Scan.apply(b,Collections.singletonMap(1,new Scan.Layer("Filer notes",words,94)));
+      assertEquals(1,b.find(b.state.pages,0,"notes",new AtomicBoolean()));assertEquals("Filer notes",b.text(b.state.pages.get(1)));
+      b.turn(1);File out=b.export(b.state.pages);saveFixture(out,"searchable.pdf");
+      List<Leaf> again=b.readFile(out,null,"");assertTrue(b.text(again.get(1)).replaceAll("\\s+","").contains("Filer"));
+      Bitmap rendered=Book.render(again.get(1),842,600000,true);
+      for(int i=67;i<200;i++)for(int j=50;j<80;j++)assertEquals(Color.WHITE,rendered.getPixel(842-j,i));
+      b.undo();b.undo();assertFalse(b.dirty());assertTrue(b.text(b.state.pages.get(1)).isEmpty());
+    }
+  }
+  @Test public void detachedSignature()throws Exception{
+    try(Book b=new Book(ctx,"test.pdf")){
+      Leaf leaf=blank();leaf.marks.add(MainActivity.sampleLine("Test signed copy",70,80,19,Color.BLACK));b.start(Arrays.asList(leaf),false);
+      java.security.KeyPairGenerator gen=java.security.KeyPairGenerator.getInstance("RSA");gen.initialize(2048);
+      java.security.KeyPair pair=gen.generateKeyPair();
+      javax.security.auth.x500.X500Principal name=new javax.security.auth.x500.X500Principal("CN=Filer QA temporary certificate");
+      long now=System.currentTimeMillis();
+      org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder builder=new org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder(
+        name,java.math.BigInteger.ONE,new Date(now-3600000L),new Date(now+86400000L),name,pair.getPublic());
+      java.security.cert.X509Certificate cert=new org.bouncycastle.cert.jcajce.JcaX509CertificateConverter().getCertificate(
+        builder.build(new org.bouncycastle.operator.jcajce.JcaContentSignerBuilder("SHA256withRSA").build(pair.getPrivate())));
+      File file=CertificatePdf.sign(b,pair.getPrivate(),new java.security.cert.X509Certificate[]{cert});
+      CertificatePdf.verify(b,file,cert);saveFixture(file,"signed.pdf");assertFalse(b.dirty());
+    }
+  }
+  static org.json.JSONObject release(String name)throws Exception{
+    String tag="android-v"+name;
+    org.json.JSONObject asset=new org.json.JSONObject().put("name","Filer.apk").put("size",3120)
+        .put("browser_download_url",Updates.WEB+"/download/"+tag+"/Filer.apk")
+        .put("digest","sha256:"+String.join("",Collections.nCopies(64,"b")));
+    return new org.json.JSONObject().put("tag_name",tag).put("assets",new org.json.JSONArray().put(asset));
+  }
+  @Test public void androidReleases()throws Exception{
+    assertNull(Updates.latest(new org.json.JSONArray().put(release("1.0.0")).put(release("1.1.0")).toString()));
+    org.json.JSONArray list=new org.json.JSONArray().put(release("1.8.0")).put(release("1.12.1")).put(release("1.2.0"))
+       .put(release("1.14.0").put("draft",true)).put(release("6.2.0").put("tag_name","v6.2.0"));
+    org.json.JSONObject external=release("9.0.0");external.getJSONArray("assets").getJSONObject(0).put("browser_download_url","https://example.invalid/Filer.apk");
+    list.put(external);Updates.Release r=Updates.latest(list.toString());assertEquals("1.12.1",r.name);
+    File file=File.createTempFile("fixture",".apk",ctx.getCacheDir());
+    try(FileOutputStream out=new FileOutputStream(file)){out.write("abc".getBytes("UTF-8"));}
+    assertThrows(IOException.class,()->Updates.verifyBytes(file,r));r.size=3;
+    assertThrows(IOException.class,()->Updates.verifyBytes(file,r));r.digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    Updates.verifyBytes(file,r);
+  }
+  @Test public void cameraScopeAndHandoff()throws Exception{
+    ShareProvider provider=new ShareProvider();provider.attachInfo(ctx,new android.content.pm.ProviderInfo());
+    Uri uri=ShareProvider.createPhoto(ctx);
+    File capture=ShareProvider.photo(ctx,uri);assertNotNull(capture);
+    assertEquals("image/jpeg",provider.getType(uri));assertNull(ShareProvider.photo(ctx,ShareProvider.UPDATE));
+    try(ParcelFileDescriptor fd=provider.openFile(uri,"wt");OutputStream stream=new ParcelFileDescriptor.AutoCloseOutputStream(fd)){
+      stream.write(new byte[]{1,2,3});
+    }
+    assertEquals(3,capture.length());assertTrue(capture.delete());
+    assertThrows(FileNotFoundException.class,()->provider.openFile(uri,"w"));
+    assertThrows(FileNotFoundException.class,()->provider.openFile(ShareProvider.UPDATE,"w"));
+    File file=File.createTempFile("sample-",".pdf",ctx.getCacheDir());
+    Uri share=ShareProvider.prepare(ctx,file,"Shared.pdf");
+    assertThrows(FileNotFoundException.class,()->provider.openFile(share,"w"));
+    assertNull(ShareProvider.photo(ctx,Uri.parse("content://dev.filer.reader.files/camera/../Filer-update.apk")));
+  }
+  @Test public void preventDuplicateSearchLayer()throws Exception{
+    try(Book b=new Book(ctx,"test.pdf")){
+      Leaf p=blank();p.marks.add(MainActivity.sampleLine("Already",50,60,24,Color.BLACK));
+      b.start(b.readFile(b.export(Arrays.asList(p)),null,""),false);Leaf first=b.state.page();
+      ArrayList<Scan.Word> items=new ArrayList<>();items.add(new Scan.Word("AIready",50,65,78,22,0));
+      new Scan.Existing(b,first).filter(items);assertTrue(items.isEmpty());
+      Scan.apply(b,Collections.singletonMap(0,new Scan.Layer("Already",items,90)));assertFalse(b.dirty());
+      items.add(new Scan.Word("Already",50,65,78,22,0));items.add(new Scan.Word("Image",50,205,74,24,0));
+      new Scan.Existing(b,first).filter(items);assertEquals(1,items.size());
+      Scan.apply(b,Collections.singletonMap(0,new Scan.Layer("Already Image",items,90)));assertTrue(b.dirty());
+      File pdf=b.export(b.state.pages);String text=b.text(b.readFile(pdf,null,"").get(0));
+      assertTrue(text.contains("Image"));assertTrue(text.contains("Already"));assertEquals(text.indexOf("Already"),text.lastIndexOf("Already"));
+      b.undo();b.turn(0);Scan.Existing rotated=new Scan.Existing(b,b.state.page());
+      assertTrue(rotated.contains(new Scan.Word("Already",842-87,50,22,78,1)));
+    }
+  }
+  @Test public void rescanSameTabAndReopen()throws Exception{
+    try(Book b=new Book(ctx,"again.pdf")){
+      b.start(Arrays.asList(blank()),false);
+      Scan.Word first=new Scan.Word("Chapter",70,90,85,23,0);
+      Scan.apply(b,Collections.singletonMap(0,new Scan.Layer("Chapter",new ArrayList<>(Arrays.asList(first)),95)));
+      b.saved=b.state;
+      ArrayList<Scan.Word> repeat=new ArrayList<>(Arrays.asList(new Scan.Word("Chapter",71,89,84,24,0)));
+      new Scan.Existing(b,b.state.page()).filter(repeat);assertTrue(repeat.isEmpty());
+      Scan.apply(b,Collections.singletonMap(0,new Scan.Layer("Chapter",repeat,96)));assertFalse(b.dirty());
+      b.turn(0);
+      Scan.Word turned=new Scan.Word("Chapter",842-113,70,23,85,1);
+      Scan.Word second=new Scan.Word("Water",50,50,53,17,1);
+      repeat.add(turned);repeat.add(second);new Scan.Existing(b,b.state.page()).filter(repeat);
+      assertEquals(Collections.singletonList(second),repeat);
+      Scan.apply(b,Collections.singletonMap(0,new Scan.Layer("Water",repeat,93)));
+      assertEquals("Chapter Water",b.text(b.state.page()));
+      File pdf=b.export(b.state.pages);Leaf opened=b.readFile(pdf,null,"").get(0);
+      Scan.Existing exported=new Scan.Existing(b,opened);
+      assertTrue("original layer",exported.contains(turned));assertTrue("new layer",exported.contains(second));
+      b.undo();assertEquals("Chapter",b.text(b.state.page()));b.undo();assertFalse(b.dirty());
+    }
+  }
+  @Test public void scanInputAndCancel()throws Exception{
+    try(Book b=new Book(ctx,"Image scan.pdf")){
+      Leaf p=blank();p.marks.add(MainActivity.sampleLine("Filer study notes",44,80,33,Color.BLACK));
+      p.marks.add(MainActivity.sampleLine("Chapter seven",44,170,24,Color.BLACK));
+      p.marks.add(MainActivity.sampleLine("Water boils at 100 degrees.",44,230,20,Color.BLACK));
+      p.marks.add(MainActivity.sampleLine("Bugun havo juda yaxshi.",44,290,20,Color.BLACK));
+      File f=PdfTools.flatten(b,Arrays.asList(p));saveFixture(f,"ImageScan.pdf");
+      b.start(b.readFile(f,null,""),false);assertTrue(b.text(b.state.page()).isEmpty());
+      Scan.Job j=new Scan.Job(b,new int[]{0},"eng",s->{});j.stop();assertTrue(j.cancelled.get());assertFalse(b.dirty());
+      assertEquals(0,j.run().size());
+    }
+  }
 }
