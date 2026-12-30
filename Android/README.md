@@ -4,7 +4,7 @@ Filer is a native PDF reader and editor for Android 8.0 and later. Document tool
 
 ## Try it
 
-If you have Filer 1.1.0, save your work and choose **Home → ⋮ → Updates → Check for updates**. You can also get **Filer.apk** from the [1.2.0 Android release](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/android-v1.2.0). Install over your existing app to keep preferences and recent files. Tap **Try a sample PDF** on the first screen to experiment with a two-page document. You can open the tour again from the home menu.
+If you have Filer 1.1 or 1.2, save your work and choose **Home → ⋮ → Updates → Check for updates**. You can also get **Filer.apk** from the [1.3.0 Android release](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/android-v1.3.0). Install over your existing app to keep preferences and recent files. Tap **Try a sample PDF** on the first screen to experiment with a two-page document. You can open the tour again from the home menu.
 
 - Swipe at page fit to turn pages. Pinch or double-tap to zoom. Tap once in Read mode to hide the controls.
 - Tap the filename to switch between up to six open documents. Recent files remember their page where Android grants continuing access.
@@ -12,7 +12,23 @@ If you have Filer 1.1.0, save your work and choose **Home → ⋮ → Updates �
 - Open the grid to reorder, rotate, copy, insert, delete or extract pages. Hold a thumbnail to drag it. The grid menu accepts ranges such as `1-3,5,8-9`.
 - Create a blank page, convert photos to a PDF or combine several PDFs. Search and copy selectable page text. Share, print or export a page as PNG.
 
-## New in 1.2.0
+## New in 1.3.0
+
+### Reading on a phone
+
+- Tap **Scroll** on the toolbar or choose **Tools → Reading view**. **Pages** scrolls vertically through the original layouts. Tap any page to return to the editor there. Use the page number or slider to jump through longer documents.
+- Choose **Text** for a selectable single column. The settings icon opens a live preview with adjustable text size, spacing, serif type, white, sepia and night colors. **Keep screen on** applies only to Reading view. Use the speaker to read the current page aloud with a local voice.
+- Text mode uses the PDF text layer or OCR. A scan without text needs **Scan & OCR** first. Equations, figures, multi-column text and tables can lose structure. Switch to **Pages** to check the original. Protected documents have only the original layout. Text extraction is disabled for pages with pending redactions.
+- Choose **Contents** to search a PDF's linked chapter outline. In the editor, use **Read** and tap an internal page link. Android Back returns to the previous page. Web addresses and executable actions are ignored. On duplicated pages a link goes to the first remaining copy. Local bookmarks still live in **Tools → Bookmarks**.
+
+### Review and navigation
+
+- Choose **Tools → Comments → Add a note**, then tap the page. You can also scroll the toolbar to **Note**. Use **Move**, **Erase** or Undo on new notes before saving. **Save a copy** writes standard PDF sticky notes. Open the saved copy and tap a marker in Read mode to review it. You can revise the text of unlocked Filer notes. Comments from other editors are shown for reading when supported.
+- **Tools → Comments** filters by note text or author and opens the relevant page. **Export a copy → Comment summary** saves visible comment text and page numbers in a UTF-8 text file for ranges like `1-3,5`. Ink and highlighter strokes without written comments do not appear in the summary. Summary export is disabled during redaction. Image-only copies cannot preserve editable comments.
+- **Tools → Customize toolbar** brings selected tools to the front after Read. Reset restores the default order. From Home, the magnifier next to Recent searches open tabs, pinned PDFs and recent files without scanning device storage.
+- Rendering uses a bounded cache. The page count is limited to 5,000 per document. Large outlines or comment lists may show partial results, and malformed or hidden items can be skipped. Always review a copy before sending it.
+
+## Added in 1.2.0
 
 - **Split view** opens another document or a second page of the same PDF. Drag the divider, change the layout, swap views or tap **Link** to turn pages together. Each pane has its own zoom. Tap a pane to return to the full editor. Split mode is for reading.
 - **Reopen saved tabs** is on by default. Leave with the phone's Home control to restore eligible tabs, pages, zoom and split layout on the next normal launch. Close a PDF from its menu to remove the tab. The reader's back arrow goes to Home and keeps the tab. Protected files, unsaved new documents, passwords and unsaved changes are excluded. Turn reopening off in **Home → ⋮**.
@@ -35,11 +51,11 @@ Tap **Tools** at the lower left of the reader.
 - **Forms** creates editable text fields and checkboxes. Drag to draw and use **Move** to set an initial value. Save and reopen a copy to use **Fill an existing form**. This handles ordinary AcroForm text and checkbox fields. XFA and password fields are excluded.
 - **Redact** covers the selected region and rebuilds every exported page as a flattened image. The exported copy has no original document metadata, text layers, live fields or embedded attachments. The original document and undo history still exist. Review every exported page before sharing. Ordinary drawing, highlighting and text editing do not redact information.
 - **Sign with certificate** uses an RSA or EC identity selected through Android. Filer verifies the detached signature on the exported copy. Certificate trust depends on the recipient's trust settings. The handwritten **Sign** tool remains available. Keep original signed files. Editing or reorganizing a signed document can invalidate signatures.
-- The Home menu contains **Updates**. Check manually or opt in to daily checks at startup. Android-specific release tags use the format `android-v1.2.0`. Filer checks the release digest, Android package, version and signing certificate before handing the file to the Android installer. A user action is required to download and install an update. 1.0.0 users need to install this update manually.
+- The Home menu contains **Updates**. Check manually or opt in to daily checks at startup. Android-specific release tags use the format `android-v1.3.0`. Filer checks the release digest, Android package, version and signing certificate before handing the file to the Android installer. A user action is required to download and install an update. 1.0.0 users need to install this update manually.
 
 ## Saving and privacy
 
-Use **Save a copy** to keep your work. Check the copy before discarding the original. Undo and redo history lasts for the current session. Closing an edited PDF prompts you to save changes, but Android can reclaim background processes without that prompt. Annotations become page content on export. Keep original forms, bookmarks and attachments, especially when reorganizing pages. Protected PDFs open read-only on supported Android 15+ devices.
+Use **Save a copy** to keep your work. Check the copy before discarding the original. Undo and redo history lasts for the current session. Closing an edited PDF prompts you to save changes, but Android can reclaim background processes without that prompt. Ordinary drawings, text added with Text and highlight strokes become page content on export. Sticky notes are saved as PDF annotations in normal PDF copies. Keep original forms, bookmarks and attachments, especially when reorganizing pages. Protected PDFs open read-only on supported Android 15+ devices.
 
 Document processing runs on this device. Read aloud sends the selected text to your Android speech engine. The file provider you choose may use cloud storage. See [Privacy](PRIVACY.md) for the camera, working files and the optional update connection.
 

@@ -9,6 +9,8 @@ import android.os.*;
 import android.net.Uri;
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
 import com.tom_roush.pdfbox.pdmodel.*;
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.*;
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.*;
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle;
 import org.junit.*;
 import org.junit.runner.RunWith;
@@ -304,7 +306,7 @@ public class Check {
     return new org.json.JSONObject().put("tag_name",tag).put("assets",new org.json.JSONArray().put(asset));
   }
   @Test public void androidReleases()throws Exception{
-    assertNull(Updates.latest(new org.json.JSONArray().put(release("1.0.0")).put(release("1.1.0")).put(release("1.2.0")).toString()));
+    assertNull(Updates.latest(new org.json.JSONArray().put(release("1.0.0")).put(release("1.1.0")).put(release("1.2.0")).put(release("1.3.0")).toString()));
     org.json.JSONArray list=new org.json.JSONArray().put(release("1.8.0")).put(release("1.12.1")).put(release("1.2.0"))
        .put(release("1.14.0").put("draft",true)).put(release("6.2.0").put("tag_name","v6.2.0"));
     org.json.JSONObject external=release("9.0.0");external.getJSONArray("assets").getJSONObject(0).put("browser_download_url","https://example.invalid/Filer.apk");
@@ -547,13 +549,222 @@ public class Check {
   @Test public void skippedRelease()throws Exception{
     try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
       MainActivity a=controller.get();
-      Updates.Release r=Updates.latest(new org.json.JSONArray().put(release("1.2.0")).put(release("1.2.1")).toString());
-      assertEquals("1.2.1",r.name);
+      Updates.Release r=Updates.latest(new org.json.JSONArray().put(release("1.2.0")).put(release("1.3.1")).toString());
+      assertEquals("1.3.1",r.name);
       a.updates.offer(r);AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
       assertNotNull(dialog);dialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick();settle(a);
-      assertEquals("1.2.1",a.prefs.getString("skipVersion",""));
+      assertEquals("1.3.1",a.prefs.getString("skipVersion",""));
       a.updates.offer(r);assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
       ShadowAlertDialog.getLatestAlertDialog().dismiss();
+    }
+  }
+  static Mark sticky(String t){
+      Mark m=new Mark(NOTE,0xffffcc00,1);m.x=36;m.y=80;m.w=m.h=28;m.text=t;return m;
+  }
+  @Test public void stickyNotesSurviveSaveAndReopen()throws Exception{
+    try(Book b=new Book(ctx,"review.pdf")){
+      Leaf p=blank();p.marks.add(sticky("Recheck 4.2 • o‘qish"));b.start(Arrays.asList(p,blank()),true);
+      File first=b.export(b.state.pages);saveFixture(first,"notes.pdf");
+      try(PDDocument pdf=b.load(first,"")){
+          PDAnnotationText note=(PDAnnotationText)pdf.getPage(0).getAnnotations().get(0);
+          assertEquals("Recheck 4.2 • o‘qish",note.getContents());
+          assertEquals(36,note.getRectangle().getLowerLeftX(),.1);
+          assertEquals(762,note.getRectangle().getUpperRightY(),.1);
+          assertFalse(note.isPrinted());assertTrue(pdf.getPage(1).getAnnotations().isEmpty());
+      }
+      b.start(b.readFile(first,null,""),false);
+      Review.Index index=Review.notes(b,new AtomicBoolean());
+      assertEquals(1,index.size());assertNotNull(index.get(0).id);
+      assertTrue(index.get(0).matches("recheck"));
+      b.changedPage().revisions.put(index.get(0).id,"Verified result");
+      assertEquals("Verified result",Review.notes(b,new AtomicBoolean()).get(0).title);
+      b.undo();assertFalse(b.dirty());assertEquals("Recheck 4.2 • o‘qish",Review.notes(b,new AtomicBoolean()).get(0).title);
+      b.redo();File second=b.export(b.state.pages);saveFixture(second,"revised-notes.pdf");
+      try(PDDocument original=b.load(first,"");PDDocument revised=b.load(second,"")){
+          assertEquals("Recheck 4.2 • o‘qish",original.getPage(0).getAnnotations().get(0).getContents());
+          assertEquals("Verified result",revised.getPage(0).getAnnotations().get(0).getContents());
+          assertEquals(1,revised.getPage(0).getAnnotations().size());
+      }
+    }
+  }
+  @Test public void separateNotesOnCopiedPages()throws Exception{
+    try(Book b=new Book(ctx,"duplicate.pdf")){
+      Leaf p=blank();p.marks.add(sticky("Question"));b.start(Collections.singletonList(p),true);
+      b.start(b.readFile(b.export(b.state.pages),null,""),false);
+      String id=Review.notes(b,new AtomicBoolean()).get(0).id;
+      b.add(Collections.singletonList(b.state.page().copy()),1);
+      b.changedPage().revisions.put(id,"Second copy");
+      b.changedPage().marks.add(sticky("Extra"));b.turn(1);
+      File result=b.export(b.state.pages);
+      try(PDDocument pdf=b.load(result,"")){
+          assertEquals("Question",pdf.getPage(0).getAnnotations().get(0).getContents());
+          assertEquals(1,pdf.getPage(0).getAnnotations().size());
+          assertEquals(2,pdf.getPage(1).getAnnotations().size());
+          assertEquals("Second copy",pdf.getPage(1).getAnnotations().get(0).getContents());
+          assertEquals(90,pdf.getPage(1).getRotation());
+      }
+      b.changedPage().revisions.put("Filer-missing","do not silently omit this");
+      assertThrows(IOException.class,()->b.export(b.state.pages));
+    }
+  }
+  @Test public void reviewDoesNotLeakRedactedComments()throws Exception{
+    try(Book b=new Book(ctx,"comments.pdf")){
+      Leaf p=blank();p.marks.add(sticky("Hidden note 0781"));b.start(Collections.singletonList(p),true);
+      b.start(b.readFile(b.export(b.state.pages),null,""),false);
+      b.changedPage().marks.add(sticky("Also hidden 2107"));
+      assertTrue(Review.notes(b,new AtomicBoolean(true)).isEmpty());assertEquals(2,Review.notes(b,new AtomicBoolean()).size());
+      Mark cover=new Mark(REDACT,Color.BLACK,4);cover.w=200;cover.h=200;b.changedPage().marks.add(cover);
+      assertTrue(Review.notes(b,new AtomicBoolean()).isEmpty());
+      File result=b.export(b.state.pages);saveFixture(result,"redacted-notes.pdf");
+      try(PDDocument doc=b.load(result,"")){assertTrue(doc.getPage(0).getAnnotations().isEmpty());}
+      assertThrows(IOException.class,()->b.text(b.state.page()));
+      b.undo();b.locked=true;
+      assertThrows(IOException.class,()->Review.notes(b,new AtomicBoolean()));
+      assertThrows(IOException.class,()->Review.chapters(b,new AtomicBoolean()));
+    }
+  }
+  @Test public void mapChaptersAfterMovingPages()throws Exception{
+    try(Book b=new Book(ctx,"book.pdf")){
+      File f=new File(b.dir,"outline.pdf");
+      try(PDDocument pdf=new PDDocument()){
+          pdf.addPage(new PDPage());pdf.addPage(new PDPage());pdf.addPage(new PDPage());
+          PDDocumentOutline outline=new PDDocumentOutline();pdf.getDocumentCatalog().setDocumentOutline(outline);
+          PDOutlineItem first=new PDOutlineItem(),last=new PDOutlineItem(),nested=new PDOutlineItem();
+          first.setTitle("Begin");first.setDestination(pdf.getPage(0));outline.addLast(first);
+          nested.setTitle("Methods");nested.setDestination(pdf.getPage(1));first.addLast(nested);
+          last.setTitle("Exercises");last.setDestination(pdf.getPage(2));outline.addLast(last);
+          pdf.save(f);
+      }
+      saveFixture(f,"outline.pdf");b.start(b.readFile(f,null,""),false);
+      Review.Index result=Review.chapters(b,new AtomicBoolean());
+      assertEquals(3,result.size());assertEquals("Methods",result.get(1).title);assertEquals(1,result.get(1).level);
+      b.relocate(2,0);result=Review.chapters(b,new AtomicBoolean());
+      assertEquals(0,result.get(2).page);assertEquals(1,result.get(0).page);
+      b.delete(2);result=Review.chapters(b,new AtomicBoolean());assertEquals(2,result.size());
+      assertTrue(Review.chapters(b,new AtomicBoolean(true)).isEmpty());
+      b.changedPage().marks.add(new Mark(REDACT,Color.BLACK,1));assertEquals(1,Review.chapters(b,new AtomicBoolean()).size());
+    }
+  }
+  @Test public void readContinuousAndReflow()throws Exception{
+    try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=c.get();a.sample();settle(a);snap(a,"editor13",360,720);
+      a.pickTool(SCROLL);assertTrue(a.study.active());assertFalse(a.study.flow);
+      snap(a,"pre-scroll",360,720);settle(a);snap(a,"scroll",360,720);
+      assertTrue(a.study.pictures.size()>0);assertEquals(2,a.study.list.getCount());
+      a.study.mode(true);snap(a,"pre-flow",360,720);settle(a);snap(a,"flow",360,720);settle(a);
+      assertTrue(a.study.words.get(a.book.state.pages.get(0)).contains("page yours"));
+      assertTrue(a.prefs.getBoolean("reflow",false));a.study.go(1);assertEquals(1,a.book.state.index);
+      a.study.settings();AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();assertTrue(d.isShowing());d.dismiss();
+      a.study.go(1);a.onBackPressed();settle(a);assertFalse(a.study.active());
+      assertSame(a.book.state.pages.get(1),a.paper.leaf);assertFalse(a.book.dirty());
+      assertEquals(0,a.study.words.size());assertEquals(0,a.study.pictures.size());
+    }
+  }
+  @Test public void reflowKeepsParagraphsAndLists(){
+    String result=Study.reflow("An unusually long wrapped paragraph of chemistry\ncontinues here.\n\n  Reactions  \n1. Salt\n2. Water\n•  Test  ");
+    assertEquals("An unusually long wrapped paragraph of chemistry continues here.\n\nReactions\n1. Salt\n2. Water\n• Test",result);
+    assertEquals("",Study.reflow("\r\n \t \n"));assertEquals("Na+ + Cl−",Study.reflow("Na+ + Cl−"));
+  }
+  @Test public void customToolsAndNoteTap()throws Exception{
+    try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=c.get();a.sample();settle(a);
+      a.prefs.edit().putString("priorityTools",NOTE+","+PEN+","+PEN+",99,bad,-1").apply();
+      a.reader();snap(a,"note-tool",390,830);settle(a);
+      ArrayList<Integer> order=new ArrayList<>(a.toolOrder());assertEquals(MainActivity.TOOL_NAMES.length,order.size());
+      assertEquals(Integer.valueOf(NOTE),order.get(1));assertEquals(Integer.valueOf(PEN),order.get(2));
+      a.pickTool(NOTE);Paper v=a.paper;
+      v.onTouchEvent(MotionEvent.obtain(0,1,MotionEvent.ACTION_DOWN,160,300,0));
+      v.onTouchEvent(MotionEvent.obtain(0,3,MotionEvent.ACTION_UP,160,300,0));
+      AlertDialog dlg=ShadowAlertDialog.getLatestAlertDialog();input(dlg.getWindow().getDecorView()).setText("Check the formula");
+      dlg.getButton(-1).performClick();settle(a);assertTrue(a.book.dirty());
+      assertEquals("Check the formula",a.book.state.page().marks.get(0).text);
+      a.review.comments();settle(a);dlg=ShadowAlertDialog.getLatestAlertDialog();assertTrue(dlg.isShowing());
+      EditText query=input(dlg.getWindow().getDecorView());assertNotNull(query);query.setText("formula");dlg.dismiss();
+      snap(a,"comment-mark",390,830);
+      a.book.undo();assertFalse(a.book.dirty());a.book.redo();assertEquals(1,a.book.state.page().marks.size());
+    }
+  }
+  @Test public void switchReadingModesDuringLoad()throws Exception{
+    try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=c.get();a.sample();settle(a);
+      for(int i=0;i<3;i++){
+          a.study.open();snap(a,"transient",320,542);a.study.mode(true);a.study.go(1);a.study.mode(false);a.study.leave();
+      }
+      settle(a);assertNotNull(a.paper);assertNull(a.study.list);assertEquals(0,a.study.words.size());
+      a.book.locked=true;a.study.open();a.study.mode(true);assertFalse(a.study.flow);a.study.leave();
+    }
+  }
+  @Test public void noteSummaryRespectsRangesAndRedaction()throws Exception{
+    try(Book doc=new Book(ctx,"summary.pdf")){
+      Leaf p=blank(),q=blank(),r=blank();
+      p.marks.add(sticky("First idea"));q.marks.add(sticky("Excluded item"));r.marks.add(sticky("So‘nggi savol"));
+      doc.start(Arrays.asList(p,q,r),true);
+      File out=Output.create(doc,range("1,3",3),Output.NOTES,new AtomicBoolean(),msg->{});
+      String text=new String(java.nio.file.Files.readAllBytes(out.toPath()),"UTF-8");
+      assertTrue(text.contains("Page 1")&&text.contains("Page 3")&&text.contains("First idea")&&text.contains("So‘nggi savol"));
+      assertFalse(text.contains("Excluded item"));
+      assertThrows(InterruptedIOException.class,()->Output.create(doc,new int[]{0},Output.NOTES,new AtomicBoolean(true),msg->{}));
+      q.marks.add(new Mark(REDACT,Color.BLACK,1));
+      assertThrows(IOException.class,()->Output.create(doc,new int[]{0},Output.NOTES,new AtomicBoolean(),msg->{}));
+    }
+  }
+  @Test public void followOnlyInternalLinksAndReturn()throws Exception{
+    try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=c.get();Book b=new Book(ctx,"linked.pdf");File f=new File(b.dir,"linked.pdf");
+      try(PDDocument doc=new PDDocument()){
+        PDPage first=new PDPage(new PDRectangle(600,800));doc.addPage(first);doc.addPage(new PDPage());doc.addPage(new PDPage());
+        PDAnnotationLink link=new PDAnnotationLink();link.setRectangle(new PDRectangle(50,700,120,40));
+        com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination dest=new com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination();
+        dest.setPage(doc.getPage(2));link.setDestination(dest);first.getAnnotations().add(link);
+        PDAnnotationLink remote=new PDAnnotationLink();remote.setRectangle(new PDRectangle(180,500,50,20));
+        com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI url=new com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI();
+        url.setURI("https://example.invalid");remote.setAction(url);first.getAnnotations().add(remote);doc.save(f);
+      }
+      b.start(b.readFile(f,null,""),false);b.relocate(2,1);b.state.index=0;a.activate(b);snap(a,"link",390,830);settle(a);
+      assertEquals(1,Review.targets(b.state.page()).size());float[] tap={100,80};a.paper.screen.mapPoints(tap);
+      assertTrue(a.review.tap(a.paper,tap[0],tap[1],true));assertEquals(1,b.state.index);
+      a.onBackPressed();assertEquals(0,b.state.index);assertFalse(a.review.back());
+      b.turn(0);a.update(true);snap(a,"link-rotated",390,830);
+      tap=new float[]{720,100};a.paper.screen.mapPoints(tap);assertTrue(a.review.tap(a.paper,tap[0],tap[1],true));assertEquals(1,b.state.index);
+      a.review.back();b.changedPage().marks.add(new Mark(REDACT,Color.BLACK,1));assertTrue(Review.targets(b.state.page()).isEmpty());
+    }
+  }
+  @Test public void savedPinsAndExternalComments()throws Exception{
+    try(Book b=new Book(ctx,"comments.pdf")){
+      File f=new File(b.dir,"review.pdf");
+      try(PDDocument pdf=new PDDocument()){
+        PDPage page=new PDPage(new PDRectangle(600,800));page.setCropBox(new PDRectangle(10,40,500,700));page.setRotation(90);pdf.addPage(page);
+        PDAnnotationText m=new PDAnnotationText();m.setRectangle(new PDRectangle(30,90,18,18));m.setContents("Teacher note");
+        m.setTitlePopup("Author");page.getAnnotations().add(m);
+        PDAnnotationText hidden=new PDAnnotationText();hidden.setHidden(true);hidden.setContents("private");hidden.setRectangle(new PDRectangle(30,100,12,12));page.getAnnotations().add(hidden);
+        pdf.save(f);
+      }
+      b.start(b.readFile(f,null,""),false);
+      Review.Index rows=Review.notes(b,new AtomicBoolean());assertEquals(1,rows.size());assertNull(rows.get(0).id);
+      assertTrue(rows.get(0).matches("author"));assertEquals("Teacher note",rows.get(0).title);
+      List<Review.Target> pins=Review.targets(b.state.page());assertEquals(1,pins.size());
+      assertEquals(50,pins.get(0).marker.x,.1);assertEquals(20,pins.get(0).marker.y,.1);
+    }
+  }
+  @Test public void searchOpenAndRecent()throws Exception{
+    try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+        MainActivity a=c.get();a.sample();settle(a);
+        a.remember(new MainActivity.Recent(Uri.parse("content://example/one"),"Test handbook.pdf",0,3));
+        a.home();a.review.library();settle(a);
+        AlertDialog dlg=ShadowAlertDialog.getLatestAlertDialog();View root=dlg.getWindow().getDecorView();
+        EditText query=input(root);query.setText("test HANDBOOK");settle(a);
+        ArrayList<View> found=new ArrayList<>();root.findViewsWithText(found,"Test handbook.pdf",View.FIND_VIEWS_WITH_TEXT);
+        assertFalse(found.isEmpty());dlg.dismiss();
+    }
+  }
+  @Test public void manyPagesAreNotPrerendered()throws Exception{
+    try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=c.get();Book b=new Book(ctx,"long.pdf");
+      List<Leaf> pages=new ArrayList<>();for(int i=0;i<1000;i++)pages.add(blank());
+      b.start(pages,false);a.activate(b);a.study.open();snap(a,"long-doc",390,830);settle(a);
+      assertTrue(a.study.pictures.snapshot().size()<8);a.study.go(780);snap(a,"long-jump",390,830);settle(a);
+      assertEquals(780,a.book.state.index);assertTrue(a.study.pictures.snapshot().size()<10);
+      a.study.leave();assertEquals(780,b.state.index);assertSame(pages.get(780),a.paper.leaf);
     }
   }
 }

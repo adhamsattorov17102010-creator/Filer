@@ -28,7 +28,7 @@ import java.util.*;
 /** One document, with non-destructive page order and mark history. Heavy I/O runs on the worker. */
 final class Book implements Closeable {
     static final int HAND=0, PEN=1, HILITE=2, TEXT=3, BOX=4, INK=5, PHOTO=6, MOVE=7, RUBBER=8, LINE=9;
-    static final int REDACT=10,FIELD=11,CHECK=12,REPLACE=13,SCAN=14,SELECT=15;
+    static final int REDACT=10,FIELD=11,CHECK=12,REPLACE=13,SCAN=14,SELECT=15,NOTE=16,SCROLL=17;
     static final int MAX_PAGES=5000;
     final Context ctx;
     final File dir;
@@ -40,6 +40,7 @@ final class Book implements Closeable {
         File file;
         Uri uri;
         PdfRenderer renderer;
+        final Map<Integer,List<Review.Target>> targets=new HashMap<>();
         int count;
         Source(File f, Uri u){ file=f;uri=u; }
         void init() throws IOException {
@@ -83,6 +84,13 @@ final class Book implements Closeable {
         }
         void paint(Canvas c,Paint p){
             p.reset();p.setAntiAlias(true);p.setFilterBitmap(true);p.setColor(color);
+            if(type==NOTE){
+                p.setColor(0xffffcd43);c.drawRoundRect(bounds(),w*.19f,h*.19f,p);
+                p.setColor(0xff654400);p.setStrokeWidth(w*.07f);p.setStyle(Paint.Style.STROKE);
+                c.drawRoundRect(bounds(),w*.19f,h*.19f,p);
+                c.drawLine(x+w*.22f,y+h*.36f,x+w*.78f,y+h*.36f,p);
+                c.drawLine(x+w*.22f,y+h*.63f,x+w*.58f,y+h*.63f,p);return;
+            }
             if(type==REDACT){p.setColor(Color.BLACK);p.setAntiAlias(false);c.drawRect(x-1,y-1,x+w+1,y+h+1,p);return;}
             if(type==FIELD||type==CHECK){
                 p.setColor(0x221777ee);c.drawRect(bounds(),p);
@@ -113,11 +121,13 @@ final class Book implements Closeable {
     }
     static class Leaf {
         Scan.Layer scan;
+        // Saved note IDs map to edits on this page only. Never modify a source document.
+        final Map<String,String> revisions=new HashMap<>();
         boolean redacted(){for(Mark m:marks)if(m.type==REDACT)return true;return false;}
         Source source;int number,turn;float width,height;
         ArrayList<Mark> marks=new ArrayList<>();
         Leaf(Source s,int n,float w,float h){source=s;number=n;width=w;height=h;}
-        Leaf copy(){Leaf p=new Leaf(source,number,width,height);p.turn=turn;p.scan=scan;p.marks.addAll(marks);return p;}
+        Leaf copy(){Leaf p=new Leaf(source,number,width,height);p.turn=turn;p.scan=scan;p.revisions.putAll(revisions);p.marks.addAll(marks);return p;}
         float viewWidth(){return turn%2==0?width:height;}
         float viewHeight(){return turn%2==0?height:width;}
     }
@@ -206,12 +216,18 @@ final class Book implements Closeable {
                 locked=true;
             }
             int i=0;
+            List<PDPage> annotated=new ArrayList<>();
+            Map<COSDictionary,Integer> positions=new IdentityHashMap<>();
             for(PDPage p:doc.getPages()){
+                positions.put(p.getCOSObject(),i);
+                if(p.getCOSObject().containsKey(COSName.ANNOTS))annotated.add(p);
                 PDRectangle r=p.getCropBox();float w=r.getWidth(),h=r.getHeight();
                 if(!Float.isFinite(w+h)||w<1||h<1||w>100000||h>100000)throw new IOException("Unusable page dimensions.");
                 boolean side=p.getRotation()%180!=0;
                 pages.add(new Leaf(s,i++,side?h:w,side?w:h));
             }
+            if(!locked&&!annotated.isEmpty()&&doc.getCurrentAccessPermission().canExtractContent())
+                Review.indexTargets(doc,s,annotated,positions);
         }
         if(locked) ProtectedPages.open(s,pwd);else s.init();
         if(s.count!=pages.size()){s.close();throw new IOException("The PDF page index is damaged.");}
@@ -436,11 +452,12 @@ final class Book implements Closeable {
                     PDPage src=input.getPage(p.number);
                     page=dest.importPage(src);page.setResources(privateResources(src.getResources()));
                 }
+                if(!p.revisions.isEmpty()||Review.hasNotes(p))Review.write(page,p);
                 if(!p.marks.isEmpty()||p.scan!=null){
                     if(whole)page.setResources(privateResources(page.getResources()));
                     try(PDPageContentStream stream=new PDPageContentStream(dest,page,PDPageContentStream.AppendMode.APPEND,true,true)){
                         if(p.scan!=null)p.scan.write(pen,page,stream);
-                        for(Mark a:p.marks)if(a.type!=FIELD&&a.type!=CHECK)pen.mark(stream,page,a);
+                        for(Mark a:p.marks)if(a.type!=FIELD&&a.type!=CHECK&&a.type!=NOTE)pen.mark(stream,page,a);
                     }
                     for(Mark a:p.marks)if(a.type==FIELD||a.type==CHECK)PdfTools.addWidget(dest,page,a,++serial);
                 }

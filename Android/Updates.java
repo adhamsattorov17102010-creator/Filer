@@ -18,7 +18,7 @@ final class Updates {
     static final String REPO="adhamsattorov17102010-creator/Filer";
     static final String WEB="https://github.com/"+REPO+"/releases";
     static final String FEED="https://api.github.com/repos/"+REPO+"/releases?per_page=50";
-    static final String MIME="application/vnd.android.package-archive",VERSION="1.2.0";
+    static final String MIME="application/vnd.android.package-archive",VERSION="1.3.0";
     static class Release {
         String name,url,digest,notes;long size;
     }

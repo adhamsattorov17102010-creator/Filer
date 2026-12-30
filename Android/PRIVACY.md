@@ -5,6 +5,8 @@ Filer opens PDFs and photos you choose through Android. Filer processes your fil
 
 Working copies are stored in private cache. Closing a document removes its working folder. Old cache files left by interruptions and temporary share copies are cleaned at a later launch after a day. Recent filenames, document locations, reading positions, pinned files, local bookmark labels and preferences are stored on the device. Use Clear under Recent to clear that list. Remove pins and bookmarks separately. You can disable reopening saved tabs in the Home menu. Filer stores no PDF passwords or unsaved document bytes in the tab list. Android can also clear app storage. Saved copies stay where you saved them.
 
+Reading view, file search, chapter search and comments work locally. Home searches only the existing lists. Sticky notes include their text, a Filer label, timestamps and a random identifier in the PDF copy. Anyone with access to that copy may read them. Exported comment summaries include page numbers and may include author names.
+
 Read aloud passes your chosen text to the Android speech engine, using a voice marked for offline use. The speech engine is a separate app and handles text under its own privacy policy.
 
 When you choose a cloud storage provider, share, print or copy text, Android and the selected service or recipient handle the data you send. For certificate signing you select an identity in Android. The signed document includes the certificate chain and subject name. Filer does not save your signing password or export the private key.

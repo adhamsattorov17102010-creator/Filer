@@ -33,9 +33,12 @@ final class Workbench {
         });
         a.addIcon(header,"close","Close",d::dismiss);
         panel.addView(header);a.line(panel);
+        row(body,d,"book","Reading view","Continuous scroll, reflow text and night mode",a.study::open);
+        row(body,d,"note","Comments","Add sticky notes or review PDF comments",a.review::comments);
+        row(body,d,"contents","Contents","Jump to a chapter in the PDF outline",a.review::contents);
         row(body,d,"split","Split view","Read two PDFs or compare pages",a.workspace::choose);
         row(body,d,"select","Select text","Copy, highlight, underline or strike through",()->a.select(SELECT));
-        row(body,d,"export","Export a copy","Password, compression, text, ZIP or images",a.output::menu);
+        row(body,d,"export","Export a copy","Password, compression, text, comments or ZIP",a.output::menu);
         row(body,d,"audio","Read aloud","Use an installed offline voice",a.reading::aloud);
         row(body,d,"bookmark","Bookmarks","Save a place or pin this PDF",a.workspace::places);
         row(body,d,"scan","Scan & OCR","Make scans searchable offline",this::scan);
@@ -45,6 +48,7 @@ final class Workbench {
         row(body,d,"cert","Sign with certificate","Use an identity from Android",this::sign);
         row(body,d,"text","Headers and page numbers","Label selected pages in one step",a.output::labelPages);
         row(body,d,"pages","Organize pages","Reorder, merge, rotate or extract",a::grid);
+        row(body,d,"tune","Customize toolbar","Put your favorite tools first",a::favorites);
         row(body,d,"split",a.prefs.getBoolean("compact",false)?"Show tool labels":"Compact toolbar","Change the space used by tools",a::compact);
         TextView empty=a.label("No matching tools",14,a.muted,false);empty.setVisibility(View.GONE);a.pad(empty,8,15);body.addView(empty);
         ScrollView sc=new ScrollView(a);sc.addView(body);panel.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
@@ -63,7 +67,9 @@ final class Workbench {
         });
         d.setView(panel);d.show();
         Window win=d.getWindow();win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        win.setLayout(Math.min(a.dp(510),a.getResources().getDisplayMetrics().widthPixels-a.dp(10)),Math.min(a.dp(760),(int)(a.getResources().getDisplayMetrics().heightPixels*.90)));
+        int height=Math.min(a.dp(760),(int)(a.getResources().getDisplayMetrics().heightPixels*.90));
+        panel.setMinimumHeight(height);
+        win.setLayout(Math.min(a.dp(510),a.getResources().getDisplayMetrics().widthPixels-a.dp(10)),height);
         if(a.getResources().getConfiguration().screenWidthDp<570)win.setGravity(Gravity.BOTTOM);
     }
     void row(LinearLayout group,AlertDialog d,String glyph,String name,String detail,Runnable action){
@@ -75,7 +81,7 @@ final class Workbench {
         item.setTag((name+" "+detail).toLowerCase(Locale.ROOT));a.tap(item,a.card,12,()->{d.dismiss();action.run();});group.addView(item);
     }
     void redact(){
-        a.dialog("Redact in a separate copy").setMessage("Drag over everything to remove. Cover a little extra at each edge. All pages in the saved copy become images. This removes text layers, links, form fields and document metadata. The original remains unchanged.\n\nReview the saved copy before sharing. You can undo before closing.")
+        a.dialog("Redact in a separate copy").setMessage("Drag over everything to remove. Cover a little extra at each edge. All pages in the saved copy become images. This removes text layers, comments, links, form fields and document metadata. The original remains unchanged.\n\nReview the saved copy before sharing. You can undo before closing.")
           .setPositiveButton("Draw regions",(d,i)->a.select(REDACT)).setNegativeButton("Cancel",null).show();
     }
     void forms(){

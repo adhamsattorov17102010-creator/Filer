@@ -15,14 +15,15 @@ import java.io.*;
 import static dev.filer.reader.Book.*;
 
 final class Output {
-    static final int TXT=0,SPLIT=1,PNG=2,JPG=3;
+    static final int TXT=0,SPLIT=1,PNG=2,JPG=3,NOTES=4;
     final MainActivity a;
     Output(MainActivity app){a=app;}
     void menu(){
-        a.menu("Export a copy",new String[]{"Compress to image-only PDF","Password-protected PDF","Plain text · UTF-8","Split into PDFs · ZIP","PNG pages · ZIP","JPEG pages · ZIP","Current page as PNG"},i->{
+        a.menu("Export a copy",new String[]{"Compress to image-only PDF","Password-protected PDF","Plain text · UTF-8","Split into PDFs · ZIP","PNG pages · ZIP","JPEG pages · ZIP","Current page as PNG","Comment summary · UTF-8"},i->{
             if(i==0)compress();
             else if(i==1)password();
             else if(i==6)a.png();
+            else if(i==7)export(NOTES);
             else export(i-2);
         });
     }
@@ -31,7 +32,7 @@ final class Output {
     }
     void compress(){
         Book b=a.book;
-        a.dialog("Compress scanned pages").setMessage("Create a separate image-only PDF. This flattens all pages and removes searchable text, forms, links and signatures. Text PDFs may grow. Check the size and quality before sharing.")
+        a.dialog("Compress scanned pages").setMessage("Create a separate image-only PDF. This flattens all pages and removes searchable text, comment contents, forms, links and signatures. Text PDFs may grow. Check the size and quality before sharing.")
           .setPositiveButton("Balanced",(d,i)->compress(b,1600,.78f)).setNeutralButton("Small",(d,i)->compress(b,1050,.62f))
           .setNegativeButton("Cancel",null).show();
     }
@@ -89,25 +90,38 @@ final class Output {
     }
     void export(int type){
         Book b=a.book;EditText pages=a.entry("all");pages.setHint("1-3,5 or odd, even, all");pages.setSingleLine(true);
-        String[] names={"Export text","One PDF per page","Export PNG pages","Export JPEG pages"};
+        String[] names={"Export text","One PDF per page","Export PNG pages","Export JPEG pages","Export comments from pages"};
         a.ask(names[type],pages,"Export",input->{
             int[] pick=range(input,b.state.pages.size());
-            if(type==TXT&&PdfTools.hasRedaction(b.state.pages))throw new IllegalArgumentException("Text export is disabled during redaction.");
+            if((type==TXT||type==NOTES)&&PdfTools.hasRedaction(b.state.pages))throw new IllegalArgumentException("Text export is disabled during redaction.");
             AtomicBoolean stop=new AtomicBoolean();
-            String[] suffix={" - text.txt"," - pages.zip"," - PNG.zip"," - JPEG.zip"};
+            String[] suffix={" - text.txt"," - pages.zip"," - PNG.zip"," - JPEG.zip"," - comments.txt"};
             a.task("Exporting…",()->create(b,pick,type,stop,a::progress),file->{
                 if(stop.get()){file.delete();return;}
-                destination(b,file,suffix[type],type==TXT?"text/plain":"application/zip");
+                destination(b,file,suffix[type],(type==TXT||type==NOTES)?"text/plain":"application/zip");
             },error->{if(!stop.get())a.error(error);},stop);
         });
     }
     static File create(Book b,int[] pick,int type,AtomicBoolean stop,Scan.Progress report)throws IOException{
         if(b.locked||pick.length==0)throw new IOException("Select pages from an editable document.");
-        if(type==TXT&&PdfTools.hasRedaction(b.state.pages))throw new IOException("Text export is disabled during redaction.");
-        File f=File.createTempFile("export-",type==TXT?".txt":".zip",b.dir);
+        if((type==TXT||type==NOTES)&&PdfTools.hasRedaction(b.state.pages))throw new IOException("Text export is disabled during redaction.");
+        File f=File.createTempFile("export-",(type==TXT||type==NOTES)?".txt":".zip",b.dir);
         boolean ready=false;
         try{
-            if(type==TXT){
+            if(type==NOTES){
+                Set<Integer> pages=new HashSet<>();
+                for(int n:pick)pages.add(n);
+                Review.Index rows=Review.notes(b,stop,pages);
+                if(stop.get())throw new InterruptedIOException();
+                if(rows.partial)throw new IOException("Some notes could not be read. Try fewer pages.");
+                if(rows.isEmpty())throw new IOException("No comments on the selected pages.");
+                try(Writer out=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(f),"UTF-8"))){
+                    for(Review.Item row:rows){
+                        if(stop.get())throw new InterruptedIOException();
+                        out.write(row.detail+"\n"+row.title+"\n\n");
+                    }
+                }
+            }else if(type==TXT){
                 boolean any=false;
                 try(Writer out=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(f),"UTF-8"))){
                     Source source=null;PDDocument input=null;

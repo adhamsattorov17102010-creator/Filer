@@ -36,7 +36,11 @@ final class Paper extends View {
         shadow.setColor(Color.WHITE);shadow.setShadowLayer(6*density,0,2*density,0x33000000);
         gestures=new GestureDetector(a,new GestureDetector.SimpleOnGestureListener(){
             public boolean onDown(MotionEvent e){return true;}
-            public boolean onSingleTapConfirmed(MotionEvent e){if(host.tool==HAND&&!multi&&isAttachedToWindow()&&!host.busy){if(pane!=null)pane.full();else host.toggleFocus();}return true;}
+            public boolean onSingleTapConfirmed(MotionEvent e){if(host.tool==HAND&&!multi&&isAttachedToWindow()&&!host.busy){if(pane!=null)pane.full();else {
+                int i=find(e.getX(),e.getY());
+                if(i>=0&&leaf.marks.get(i).type==NOTE&&!leaf.redacted())host.review.edit(i);
+                else if(!host.review.tap(Paper.this,e.getX(),e.getY(),true))host.toggleFocus();
+            }}return true;}
             public void onLongPress(MotionEvent e){
                 if(pane==null&&!multi&&host.tool==HAND&&host.book!=null&&!host.book.locked&&isAttachedToWindow()&&!host.busy){
                     float[] q=toPage(e.getX(),e.getY());multi=true;
@@ -111,6 +115,7 @@ final class Paper extends View {
             else bitmapPaint.setColorFilter(null);
             c.drawBitmap(base,null,new RectF(0,0,leaf.width,leaf.height),bitmapPaint);c.restore();
         }
+        Review.drawPins(leaf,c,brush);
         Book.overlay(leaf,c,picked);
         if(selected!=null||selection!=null){
             brush.reset();brush.setColor(0x6643b2fa);
@@ -176,6 +181,14 @@ final class Paper extends View {
             px=x;py=y;return true;
         }
         float[] q=toPage(x,y);
+        if(tool==NOTE){
+            if(op==MotionEvent.ACTION_UP&&Math.hypot(x-sx,y-sy)<8*density&&q[0]>=0&&q[1]>=0&&q[0]<=leaf.viewWidth()&&q[1]<=leaf.viewHeight()){
+                int i=find(x,y);
+                if(i>=0&&leaf.marks.get(i).type==NOTE)host.review.edit(i);
+                else if(!host.review.tap(this,x,y,false))host.review.place(q[0],q[1]);
+            }
+            return true;
+        }
         if(tool==SELECT){
             float[] start=toPage(sx,sy);RectF area=new RectF(start[0],start[1],q[0],q[1]);area.sort();
             if(op==MotionEvent.ACTION_UP){cancel();host.reading.select(area);}

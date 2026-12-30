@@ -13,6 +13,11 @@ final class Icons extends View {
         super(c);dp=size;tint=color;
         String data;
         switch(name) {
+            case "contents":data="M8 5 L21 5 M8 12 L18 12 M8 19 L21 19 O3 5 1 O3 12 1 O3 19 1";break;
+            case "note":data="M4 3 L20 3 Q21 3 21 5 L21 16 Q21 18 19 18 L10 18 L4 22 L4 18 Q2 18 2 16 L2 5 Q2 3 4 3 Z M7 8 L16 8 M7 13 L13 13";break;
+            case "scroll":data="M4 2 L4 6 L20 6 L20 2 M4 22 L4 10 L20 10 L20 22 M8 14 L16 14 M8 18 L13 18";break;
+            case "tune":data="M3 7 L7 7 M13 7 L21 7 O10 7 3 M3 17 L11 17 M17 17 L21 17 O14 17 3";break;
+            case "flow":data="M3 4 L21 4 M3 9 L16 9 M3 14 L21 14 M3 19 L13 19";break;
             case "split":data="M3 4 L21 4 L21 20 L3 20 Z M12 4 L12 20";break;
             case "swap":data="M3 8 L21 8 L16 3 M21 16 L3 16 L8 21";break;
             case "bookmark":data="M6 3 L18 3 L18 21 L12 17 L6 21 Z";break;
