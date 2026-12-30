@@ -1,0 +1,13 @@
+<resources>
+ <color name="ink">#000000</color>
+ <style name="FilerTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowBackground">#F3F6F4</item>
+    <item name="android:colorAccent">#08794A</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:navigationBarColor">#F3F6F4</item>
+    <item name="android:statusBarColor">#F3F6F4</item>
+    <item name="android:windowActionModeOverlay">true</item>
+ </style>
+</resources>
