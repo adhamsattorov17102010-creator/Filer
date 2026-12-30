@@ -36,6 +36,8 @@ final class Workbench {
         row(body,d,"book","Reading view","Continuous scroll, reflow text and night mode",a.study::open);
         row(body,d,"note","Comments","Add sticky notes or review PDF comments",a.review::comments);
         row(body,d,"contents","Contents","Jump to a chapter in the PDF outline",a.review::contents);
+        row(body,d,"cards","Study cards","Quiz yourself or make a practice PDF",a.cards::menu);
+        row(body,d,"search","Search open PDFs","Find a phrase across all open tabs",a.reading::searchAll);
         row(body,d,"split","Split view","Read two PDFs or compare pages",a.workspace::choose);
         row(body,d,"select","Select text","Copy, highlight, underline or strike through",()->a.select(SELECT));
         row(body,d,"export","Export a copy","Password, compression, text, comments or ZIP",a.output::menu);
@@ -48,6 +50,7 @@ final class Workbench {
         row(body,d,"cert","Sign with certificate","Use an identity from Android",this::sign);
         row(body,d,"text","Headers and page numbers","Label selected pages in one step",a.output::labelPages);
         row(body,d,"pages","Organize pages","Reorder, merge, rotate or extract",a::grid);
+        row(body,d,"save","Draft recovery","Keep editable work after an interruption",a.drafts::menu);
         row(body,d,"tune","Customize toolbar","Put your favorite tools first",a::favorites);
         row(body,d,"split",a.prefs.getBoolean("compact",false)?"Show tool labels":"Compact toolbar","Change the space used by tools",a::compact);
         TextView empty=a.label("No matching tools",14,a.muted,false);empty.setVisibility(View.GONE);a.pad(empty,8,15);body.addView(empty);
@@ -178,21 +181,7 @@ final class Workbench {
             running=null;
             if(job.cancelled.get()){a.note("OCR stopped. No pages changed.");return;}
             if(results.isEmpty()){a.note("No words recognized. Try a clearer, upright image.");return;}
-            StringBuilder words=new StringBuilder();int confidence=0;
-            for(int i:pages){
-                Scan.Layer layer=results.get(i);if(layer==null)continue;
-                if(pages.length>1)words.append("Page ").append(i+1).append("\n");
-                words.append(layer.text).append("\n\n");confidence+=layer.confidence;
-            }
-            boolean hasNew=false;for(Scan.Layer layer:results.values())if(!layer.words.isEmpty())hasNew=true;
-            final String result=words.toString().trim();LinearLayout view=a.col();view.setBackgroundColor(a.card);a.pad(view,18,14);
-            view.addView(a.label(results.size()+" of "+pages.length+" pages  ·  "+confidence/results.size()+"% mean confidence",13,a.green,true));
-            a.gap(view,8);view.addView(a.label(hasNew?"Check for mistakes. Adding a layer makes the page searchable when you save a copy.":"These words are already selectable. No new layer is needed.",13,a.muted,false));
-            TextView content=a.label(result,15,a.ink,false);content.setTextIsSelectable(true);ScrollView scroll=new ScrollView(a);
-            scroll.addView(content);a.gap(view,11);view.addView(scroll,a.lp(-1,a.dp(225)));
-            a.dialog("Recognized text").setView(view).setNegativeButton("Close",null)
-                .setNeutralButton("Copy",(d,i)->{a.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("OCR",result));a.note("Copied");})
-                .setPositiveButton(hasNew?"Add layer":null,(d,i)->{Scan.apply(b,results);a.update(false);a.note("OCR added. Save a copy to keep it.");}).show();
+            new Proof(a,b,pages,results).summary();
         },e->{running=null;if(job.cancelled.get())a.note("OCR stopped.");else a.error(e);},job.cancelled);
     }
     void sign(){

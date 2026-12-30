@@ -21,7 +21,7 @@ final class Study {
     TextView pageLabel;
     SeekBar progress;
     LinearLayout body;
-    boolean flow,awake,serif,dragging;
+    boolean flow,awake,serif,dragging,trim;
     int tone,size,spacing;
     volatile int generation;
     static final int[] PAPER={0xffffffff,0xfffff3d8,0xff101613};
@@ -47,8 +47,31 @@ final class Study {
         spacing=clamp(a.prefs.getInt("readSpacing",3),0,7);
         serif=a.prefs.getBoolean("serif",false);
         awake=a.prefs.getBoolean("awake",false);
+        trim=a.prefs.getBoolean("trimWhite",false);
         flow=!b.locked&&a.prefs.getBoolean("reflow",false);
         build();
+    }
+    // Called on the render worker. Keep padding and limit any one edge, even on sparse pages.
+    static Bitmap trimWhite(Bitmap image){
+        int w=image.getWidth(),h=image.getHeight();
+        if(w<32||h<32)return image;
+        int left=w,top=h,right=-1,bottom=-1;
+        int[] row=new int[w];
+        for(int y=0;y<h;y++){
+            image.getPixels(row,0,w,0,y,w,1);
+            for(int x=0;x<w;x++){
+                int c=row[x];
+                if((c>>>24)==0||((c&255)>=244&&((c>>>8)&255)>=244&&((c>>>16)&255)>=244))continue;
+                if(x<left)left=x;if(x>right)right=x;
+                if(y<top)top=y;bottom=y;
+            }
+        }
+        if(right<0)return image;
+        int pad=Math.max(2,w/40);
+        int x=clamp(left-pad,0,w*22/100),y=clamp(top-pad,0,h*22/100);
+        int trimX=x+clamp(w-right-1-pad,0,w*22/100),trimY=y+clamp(h-bottom-1-pad,0,h*22/100);
+        if(trimX<w/25&&trimY<h/25)return image;
+        return Bitmap.createBitmap(image,x,y,w-trimX,h-trimY);
     }
     static int clamp(int n,int low,int high){return Math.min(high,Math.max(low,n));}
     void detach(){
@@ -206,6 +229,7 @@ final class Study {
         a.gap(panel,14);
         android.content.res.ColorStateList checkTint=new android.content.res.ColorStateList(
             new int[][]{new int[]{android.R.attr.state_checked},new int[0]},new int[]{a.green,a.muted});
+        CheckBox edges=new CheckBox(a);edges.setChecked(trim);
         if(flow){
             a.pad(example,10,4);example.setMaxLines(2);example.setEllipsize(android.text.TextUtils.TruncateAt.END);
             panel.addView(example,a.lp(MATCH,a.dp(112)));a.gap(panel,13);
@@ -214,6 +238,9 @@ final class Study {
             CheckBox font=new CheckBox(a);font.setText("Serif typeface");font.setTextColor(a.ink);font.setButtonTintList(checkTint);font.setMinHeight(a.dp(44));font.setChecked(serif);
             font.setOnCheckedChangeListener((box,value)->{serif=value;preview.run();});panel.addView(font);
         }else{
+            edges.setText("Trim white margins");edges.setTextColor(a.ink);edges.setButtonTintList(checkTint);edges.setMinHeight(a.dp(44));
+            panel.addView(edges);
+            panel.addView(a.label("Applies only in Pages view. The PDF stays unchanged.",13,a.muted,false));a.gap(panel,9);
             panel.addView(a.label(b.locked?"Tap a page to return to the reader.":"Tap a page to zoom or edit. Choose Text for adjustable type and spacing.",14,a.muted,false));
         }
         CheckBox screen=new CheckBox(a);screen.setText("Keep screen on while reading");screen.setTextColor(a.ink);screen.setButtonTintList(checkTint);screen.setMinHeight(a.dp(44));screen.setChecked(awake);
@@ -222,7 +249,8 @@ final class Study {
         ScrollView scroll=new ScrollView(a);scroll.addView(panel);d.setView(scroll);
         d.setOnDismissListener(ignored->{
             if(!active()||!a.alive)return;
-            a.prefs.edit().putInt("pageTone",tone).putInt("readSize",size).putInt("readSpacing",spacing)
+            if(trim!=edges.isChecked()){trim=edges.isChecked();pictures.evictAll();}
+            a.prefs.edit().putBoolean("trimWhite",trim).putInt("pageTone",tone).putInt("readSize",size).putInt("readSpacing",spacing)
                     .putBoolean("serif",serif).putBoolean("awake",awake).apply();
             build();
         });
@@ -283,6 +311,13 @@ final class Study {
             }
         }
         void editor(){if(active()&&!a.busy){update(number);leave();}}
+        void display(Bitmap bitmap){
+            if(trim){
+                int h=clamp(Math.round((float)width*bitmap.getHeight()/bitmap.getWidth()),a.dp(62),a.dp(3500));
+                if(picture.getLayoutParams().height!=h)picture.setLayoutParams(a.lp(MATCH,h));
+            }
+            picture.setImageBitmap(bitmap);
+        }
         void bind(int index,int pixels){
             Leaf leaf=b.state.pages.get(index);
             if(page==leaf&&width==pixels&&number==index)return;
@@ -299,10 +334,11 @@ final class Study {
                 picture.setLayoutParams(a.lp(MATCH,height));picture.setVisibility(VISIBLE);
                 picture.setContentDescription(name+". Open in editor");
                 picture.setBackgroundColor(PAPER[tone]);caption.setVisibility(GONE);
-                Bitmap cached=pictures.get(leaf);picture.setImageBitmap(cached);
-                if(cached!=null)return;
+                Bitmap cached=pictures.get(leaf);
+                if(cached!=null){display(cached);return;}
+                picture.setImageBitmap(null);
             }
-            Book doc=b;boolean reading=flow;
+            Book doc=b;boolean reading=flow,clip=trim;
             // Posting skips obsolete rows from a fast fling before scheduling expensive work.
             post(()->{
                 if(job!=generation||request!=stamp||!a.alive)return;
@@ -320,6 +356,10 @@ final class Study {
                             int cap=Math.min(2700,Math.max(600,(int)(pixels*Math.max(1,leaf.viewHeight()/leaf.viewWidth()))));
                             int budget=(int)Math.min(2100000L,Runtime.getRuntime().maxMemory()/92);
                             image=Book.render(leaf,cap,budget,true);
+                            if(clip&&image!=null){
+                                Bitmap original=image;image=trimWhite(original);
+                                if(original!=image)original.recycle();
+                            }
                         }
                     }catch(Exception|LinkageError|OutOfMemoryError ex){content="Open the original page to view it.";}
                     Bitmap result=image;String value=content;
@@ -329,7 +369,7 @@ final class Study {
                         if(reading&&value!=null)words.put(leaf,value);
                         if(request!=stamp)return;
                         if(reading)text(value);
-                        else if(result!=null)picture.setImageBitmap(result);
+                        else if(result!=null)display(result);
                         else{picture.setVisibility(GONE);caption.setText(name+"    ·    Open in editor");caption.setVisibility(VISIBLE);}
                     });
                 });

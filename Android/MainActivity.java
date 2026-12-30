@@ -33,6 +33,8 @@ public final class MainActivity extends Activity {
     final Workbench workbench=new Workbench(this);
     final Output output=new Output(this);
     final Study study=new Study(this);
+    final Drafts drafts=new Drafts(this);
+    final Cards cards=new Cards(this);
     final Review review=new Review(this);
     final Reading reading=new Reading(this);
     final Workspace workspace=new Workspace(this);
@@ -100,6 +102,7 @@ public final class MainActivity extends Activity {
         }
     }
     void clean(){
+        drafts.clean();
         long now=System.currentTimeMillis();
         File[] oldPhotos=new File(getCacheDir(),"captures").listFiles();
         if(oldPhotos!=null)for(File f:oldPhotos)if(now-f.lastModified()>86400000L)f.delete();
@@ -117,7 +120,7 @@ public final class MainActivity extends Activity {
         super.onWindowFocusChanged(focus);
         if(focus&&root!=null)root.post(updates::showOnHome);
     }
-    @Override public void onPause(){if(workspace.pair!=null)workspace.pair.remember();remember();workspace.save();super.onPause();}
+    @Override public void onPause(){drafts.flush();if(workspace.pair!=null)workspace.pair.remember();remember();workspace.save();super.onPause();}
     @Override public void onDestroy(){
         alive=false;study.detach();reading.stop();if(workbench.running!=null)workbench.running.stop();if(paper!=null)paper.ticket++;
         for(Book b:tabs)worker.execute(b::close);worker.shutdown();super.onDestroy();
@@ -218,11 +221,13 @@ public final class MainActivity extends Activity {
         action(actions,"photo","Photos",()->pick(PHOTOS));gap(actions,9);
         action(actions,"merge","Merge",()->pick(COMBINE));l.addView(actions);
         if(!tabs.isEmpty()){
-            gap(l,22);l.addView(label("Open documents",18,ink,true));gap(l,9);
+            gap(l,14);LinearLayout tabsHeader=row();tabsHeader.addView(label("Open documents",18,ink,true),expand());
+            addIcon(tabsHeader,"search","Search text in open PDFs",reading::searchAll);l.addView(tabsHeader);gap(l,3);
             for(Book doc:tabs){
                 fileRow(l,doc.title,(doc.dirty()?"Unsaved edits  ·  ":"")+"Page "+(doc.state.index+1)+" of "+doc.state.pages.size(),"close",()->activate(doc),()->{activate(doc);closeBook();});
             }
         }
+        drafts.shelf(l);
         workspace.pins(l);
         LinearLayout heading=row();heading.addView(label("Recent",19,ink,true),expand());
         List<Recent> recents=recents();
@@ -255,11 +260,11 @@ public final class MainActivity extends Activity {
         l.addView(r,lp(MATCH,WRAP));gap(l,7);
     }
     void preferences(){
-        menu("Filer for Android",new String[]{dark?"Use light theme":"Use dark theme","Open the sample PDF","Updates","Privacy","About and licenses",workspace.enabled()?"Reopen saved tabs  ·  On":"Reopen saved tabs  ·  Off"},i->{
+        menu("Filer for Android",new String[]{dark?"Use light theme":"Use dark theme","Open the sample PDF","Updates","Privacy","About and licenses",workspace.enabled()?"Reopen saved tabs  ·  On":"Reopen saved tabs  ·  Off","Draft recovery"},i->{
             if(i==0)theme();if(i==1)sample();
             if(i==2)updates.options();
             if(i==3)try(Scanner in=new Scanner(getAssets().open("PRIVACY.md"),"UTF-8")){in.useDelimiter("\\A");readText("Privacy",in.next());}catch(IOException e){error(e);}
-            if(i==4)about();if(i==5)workspace.configure();
+            if(i==4)about();if(i==5)workspace.configure();if(i==6)drafts.menu();
         });
     }
     void about(){
@@ -480,7 +485,7 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Cancel",null).setNeutralButton("Discard",(d,i)->removeBook()).show();
     }
     void removeBook(){
-        remember();reading.clear();Book old=book;tabs.remove(old);thumbs.evictAll();book=null;if(paper!=null)paper.ticket++;worker.execute(old::close);home();workspace.releaseUnused(old.original);workspace.save();
+        drafts.remove(book);remember();reading.clear();Book old=book;tabs.remove(old);thumbs.evictAll();book=null;if(paper!=null)paper.ticket++;worker.execute(old::close);home();workspace.releaseUnused(old.original);workspace.save();
     }
     @Override public void onBackPressed(){
         if(busy)return;
@@ -573,7 +578,7 @@ public final class MainActivity extends Activity {
     }
     void update(boolean reset){
         if(book==null)return;
-        if(gridMode){grid();return;}paper.show(book.state.page(),reset);controls();
+        drafts.track(book,false);if(gridMode){grid();return;}paper.show(book.state.page(),reset);controls();
     }
     void go(int n){
         if(book!=null&&!busy&&n>=0&&n<book.state.pages.size()){
@@ -825,6 +830,7 @@ public final class MainActivity extends Activity {
         super.onConfigurationChanged(c);if(study.active()){study.resize();return;}workspace.resized();if(gridMode&&!busy)grid();
     }
     void grid(){
+        drafts.track(book,false);
         if(paper!=null)paper.ticket++;
         paper=null;gridMode=true;root.removeAllViews();
         LinearLayout body=col();root.addView(body);
@@ -964,7 +970,7 @@ public final class MainActivity extends Activity {
         },actualName->{
             boolean close=closeAfter;
             if(fullSave){
-                book.saved=outputFrame;book.original=dest;book.title=actualName;persist(dest);remember();workspace.save();
+                book.saved=outputFrame;drafts.remove(book);book.original=dest;book.title=actualName;persist(dest);remember();workspace.save();
             }else if(outputMime.equals("application/pdf")){persist(dest);remember(new Recent(dest,actualName,0,0));}
             clearExport();note("Saved "+actualName);
             if(close&&!book.dirty())removeBook();else update(false);

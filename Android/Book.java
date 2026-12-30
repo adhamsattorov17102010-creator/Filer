@@ -33,6 +33,7 @@ final class Book implements Closeable {
     final Context ctx;
     final File dir;
     String title;
+    String draftId=UUID.randomUUID().toString();
     Uri original;
     boolean locked;float zoom=1;
     final ArrayList<Source> sources=new ArrayList<>();

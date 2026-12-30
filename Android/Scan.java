@@ -71,10 +71,16 @@ final class Scan {
         }
     }
     static final class Word {
-        final String value;final float x,y,w,h;final int turn;
+        final String value;final float x,y,w,h;final int turn,confidence,offset,end;
+        final boolean reviewed;
         Word(String s,float x,float y,float w,float h,int turn){
-            value=s;this.x=x;this.y=y;this.w=w;this.h=h;this.turn=turn;
+            this(s,x,y,w,h,turn,-1,-1,-1,false);
         }
+        Word(String s,float x,float y,float w,float h,int turn,int quality,int start,int stop,boolean fixed){
+            value=s;this.x=x;this.y=y;this.w=w;this.h=h;this.turn=turn;
+            confidence=quality;offset=start;end=stop;reviewed=fixed;
+        }
+        Word revise(String value){return new Word(value,x,y,w,h,turn,confidence,offset,end,true);}
     }
     static final class Layer {
         final String text;final ArrayList<Word> words;final int confidence;
@@ -165,11 +171,14 @@ final class Scan {
                         ResultIterator it=engine.getResultIterator();
                         if(it!=null)try{
                             int level=TessBaseAPI.PageIteratorLevel.RIL_WORD;
-                            it.begin();
+                            text=text.trim();int cursor=0;it.begin();
                             do{
                                 String w=it.getUTF8Text(level);Rect r=it.getBoundingRect(level);
                                 if(w!=null&&!w.trim().isEmpty()&&r!=null&&!r.isEmpty()){
-                                    words.add(new Word(w.trim(),r.left*sx,r.top*sy,r.width()*sx,r.height()*sy,leaf.turn));
+                                    String term=w.trim();int position=text.indexOf(term,cursor);
+                                    int end=position<0?-1:position+term.length();if(end>=0)cursor=end;
+                                    int quality=Math.min(100,Math.max(0,Math.round(it.confidence(level))));
+                                    words.add(new Word(term,r.left*sx,r.top*sy,r.width()*sx,r.height()*sy,leaf.turn,quality,position,end,false));
                                 }
                             }while(!cancelled.get()&&it.next(level));
                         }finally{it.delete();}

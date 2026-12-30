@@ -121,13 +121,14 @@ final class Reading {
         if(words.isEmpty()){a.note("Touch a word or drag through a line of text.");return;}
         v.selected=words;v.invalidate();
         String value=plain(words);
-        String[] options={"Copy","Highlight","Underline","Strike through","Read aloud","View selected text"};
+        String[] options={"Copy","Highlight","Underline","Strike through","Read aloud","View selected text","Make a study card"};
         String caption=value.replace('\n',' ');if(caption.length()>43)caption=caption.substring(0,42)+"…";
         AlertDialog dialog=a.dialog(caption).setItems(options,(d,i)->{
             if(i==0){
                 a.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Selection",value));
                 a.note("Copied");
             }else if(i==4)speech(value);else if(i==5)a.readText("Selected text",value);
+            else if(i==6)a.cards.create(value,words.get(0).box);
             else{annotate(a.book,words,i,a.highlightHue,a.textHue);a.select(HAND);a.update(false);}
         }).setNegativeButton("Cancel",null).create();
         dialog.setOnDismissListener(d->{v.selected=null;v.invalidate();});dialog.show();
@@ -187,6 +188,47 @@ final class Reading {
             }
         }finally{if(pdf!=null)pdf.close();}
         return matches;
+    }
+    static final class Cross {
+        final Review.Index rows=new Review.Index();
+        final Map<Review.Item,Book> targets=new IdentityHashMap<>();
+        int excluded;
+    }
+    static Cross across(List<Book> books,String phrase,AtomicBoolean stopped,Scan.Progress report)throws IOException{
+        Cross out=new Cross();
+        if(clean(phrase).isEmpty())throw new IOException("Enter a phrase.");
+        for(Book b:books){
+            if(stopped.get())break;
+            if(b.locked){out.excluded++;continue;}
+            try{
+                List<Hit> hits=results(b,phrase,stopped,step->report.show(Drafts.shortName(b.title)+"\n"+step));
+                for(Hit hit:hits){
+                    if(!out.rows.room()){out.rows.partial=true;return out;}
+                    Review.Item row=new Review.Item(hit.page,hit.preview,Drafts.shortName(b.title)+"   ·   p. "+(hit.page+1)+"   ·   "+hit.count+(hit.count==1?" match":" matches"));
+                    out.rows.record(row);out.targets.put(row,b);
+                }
+            }catch(IOException|RuntimeException failed){out.excluded++;}
+        }
+        return out;
+    }
+    void searchAll(){
+        ArrayList<Book> books=new ArrayList<>(a.tabs);
+        if(books.isEmpty()){a.note("Open PDFs to search their contents.");return;}
+        EditText t=a.entry(a.query);t.setSingleLine(true);t.setHint("Search open PDFs");
+        a.ask("Find in open PDFs",t,"Search",raw->{
+            String term=clean(raw);if(term.isEmpty()||term.length()>200)throw new IllegalArgumentException("Enter 1 to 200 characters.");
+            a.query=term;AtomicBoolean stop=new AtomicBoolean();
+            a.task("Searching open PDFs…",()->across(books,term,stop,a::progress),res->{
+                if(stop.get())return;
+                if(res.excluded>0)a.note(res.excluded+" protected or unreadable PDFs skipped.");
+                if(res.rows.isEmpty()){a.note("No matches. Scans may need OCR. Redacted pages are skipped.");return;}
+                a.review.show("Matching pages","Filter by file, page or text",res.rows,row->{
+                    Book target=res.targets.get(row);if(!a.tabs.contains(target))return;
+                    if(a.book!=target)a.activate(target);else a.select(HAND);
+                    a.query=term;clear();phrase=term;a.go(row.page);markMatches(row.page);
+                },"New search",this::searchAll);
+            },a::error,stop);
+        });
     }
     List<Hit> last;
     Frame searched;String phrase;

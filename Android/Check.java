@@ -306,7 +306,7 @@ public class Check {
     return new org.json.JSONObject().put("tag_name",tag).put("assets",new org.json.JSONArray().put(asset));
   }
   @Test public void androidReleases()throws Exception{
-    assertNull(Updates.latest(new org.json.JSONArray().put(release("1.0.0")).put(release("1.1.0")).put(release("1.2.0")).put(release("1.3.0")).toString()));
+    assertNull(Updates.latest(new org.json.JSONArray().put(release("1.0.0")).put(release("1.1.0")).put(release("1.2.0")).put(release("1.3.0")).put(release("1.4.0")).toString()));
     org.json.JSONArray list=new org.json.JSONArray().put(release("1.8.0")).put(release("1.12.1")).put(release("1.2.0"))
        .put(release("1.14.0").put("draft",true)).put(release("6.2.0").put("tag_name","v6.2.0"));
     org.json.JSONObject external=release("9.0.0");external.getJSONArray("assets").getJSONObject(0).put("browser_download_url","https://example.invalid/Filer.apk");
@@ -549,11 +549,11 @@ public class Check {
   @Test public void skippedRelease()throws Exception{
     try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
       MainActivity a=controller.get();
-      Updates.Release r=Updates.latest(new org.json.JSONArray().put(release("1.2.0")).put(release("1.3.1")).toString());
-      assertEquals("1.3.1",r.name);
+      Updates.Release r=Updates.latest(new org.json.JSONArray().put(release("1.2.0")).put(release("1.4.1")).toString());
+      assertEquals("1.4.1",r.name);
       a.updates.offer(r);AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
       assertNotNull(dialog);dialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick();settle(a);
-      assertEquals("1.3.1",a.prefs.getString("skipVersion",""));
+      assertEquals("1.4.1",a.prefs.getString("skipVersion",""));
       a.updates.offer(r);assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
       ShadowAlertDialog.getLatestAlertDialog().dismiss();
     }
@@ -765,6 +765,170 @@ public class Check {
       assertTrue(a.study.pictures.snapshot().size()<8);a.study.go(780);snap(a,"long-jump",390,830);settle(a);
       assertEquals(780,a.book.state.index);assertTrue(a.study.pictures.snapshot().size()<10);
       a.study.leave();assertEquals(780,b.state.index);assertSame(pages.get(780),a.paper.leaf);
+    }
+  }
+  @Test public void crashRecoveryEditableArtwork()throws Exception{
+    File draft;
+    try(Book b=new Book(ctx,"study notes.pdf")){
+        Leaf original=blank();original.marks.add(MainActivity.sampleLine("Printed words",30,30,14,Color.BLACK));
+        b.start(Arrays.asList(original,blank()),false);
+        b.start(b.readFile(b.export(b.state.pages),null,""),false);
+        b.changedPage().marks.add(MainActivity.sampleLine("Keep this editable",60,180,16,Color.BLUE));
+        Mark pen=new Mark(PEN,Color.RED,3);pen.xy=new float[]{1,2,32,31};b.changedPage().marks.add(pen);
+        Mark picture=new Mark(PHOTO,Color.BLACK,1);picture.w=72;picture.h=52;picture.x=10;picture.y=140;
+        picture.image=Bitmap.createBitmap(20,15,Bitmap.Config.ARGB_8888);picture.image.eraseColor(Color.GREEN);b.changedPage().marks.add(picture);
+        b.turn(1);b.changedPage().marks.add(sticky("Check this page"));
+        Scan.apply(b,Collections.singletonMap(1,new Scan.Layer("Exam",new ArrayList<>(Collections.singletonList(new Scan.Word("Exam",120,140,50,21,1))),92)));
+        Drafts.checkpoint(b,b.state,new AtomicBoolean());draft=Drafts.path(b);assertTrue(draft.exists());
+    }
+    try(Book copy=Drafts.restore(ctx,draft)){
+        assertEquals(2,copy.state.pages.size());assertEquals(1,copy.state.index);assertEquals(1,copy.state.page().turn);
+        assertTrue(copy.dirty());assertNull(copy.original);assertEquals("Exam",copy.state.page().scan.text);
+        assertEquals("Check this page",Review.notes(copy,new AtomicBoolean()).get(0).title);
+        Leaf first=copy.state.pages.get(0);assertTrue(copy.text(first).contains("Printed words"));
+        assertEquals(3,first.marks.size());assertEquals("Keep this editable",first.marks.get(0).text);
+        assertArrayEquals(new float[]{1,2,32,31},first.marks.get(1).xy,0f);assertEquals(Color.GREEN,first.marks.get(2).image.getPixel(3,3));
+        copy.changedPage().marks.clear();copy.undo();assertEquals(1,copy.state.page().marks.size());
+        saveFixture(copy.export(copy.state.pages),"recovered14.pdf");
+    }finally{draft.delete();}
+  }
+  @Test public void interruptedDraftKeepsPriorVersion()throws Exception{
+    try(Book b=new Book(ctx,"prior.pdf")){
+        b.start(Arrays.asList(blank(),blank()),true);b.changedPage().marks.add(sticky("Earlier"));
+        File path=Drafts.path(b);Drafts.checkpoint(b,b.state,new AtomicBoolean());
+        byte[] before=java.nio.file.Files.readAllBytes(path.toPath());
+        b.changedPage().marks.add(sticky("More recent"));
+        assertThrows(InterruptedIOException.class,()->Drafts.checkpoint(b,b.state,new AtomicBoolean(true)));
+        assertArrayEquals(before,java.nio.file.Files.readAllBytes(path.toPath()));
+        Drafts.checkpoint(b,b.state,new AtomicBoolean());
+        try(Book copy=Drafts.restore(ctx,path)){assertEquals(2,copy.state.page().marks.size());}
+        assertTrue(path.delete());
+        b.changedPage().marks.add(new Mark(REDACT,Color.BLACK,1));
+        assertThrows(IOException.class,()->Drafts.checkpoint(b,b.state,new AtomicBoolean()));
+        assertFalse(path.exists());b.undo();b.locked=true;
+        assertThrows(IOException.class,()->Drafts.checkpoint(b,b.state,new AtomicBoolean()));
+    }
+  }
+  @Test public void automaticDraftLifecycle()throws Exception{
+    try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+        MainActivity a=c.get();a.sample();settle(a);Book b=a.book;File file=Drafts.path(b);
+        assertFalse(a.drafts.enabled());a.mark(sticky("Do not lose"),-1);a.drafts.flush();settle(a);
+        assertFalse(file.exists());
+        a.prefs.edit().putBoolean("draftsEnabled",true).apply();
+        a.drafts.flush();settle(a);assertTrue(file.isFile());
+        Mark cover=new Mark(REDACT,Color.BLACK,1);cover.w=cover.h=20;a.mark(cover,-1);settle(a);
+        assertFalse(file.exists());b.undo();a.update(false);a.drafts.flush();settle(a);assertTrue(file.exists());
+        a.removeBook();settle(a);assertFalse(file.exists());
+    }
+  }
+  @Test public void savingDraftAndDiscardingIt()throws Exception{
+    try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+        MainActivity a=c.get();a.prefs.edit().putBoolean("draftsEnabled",true).apply();
+        a.sample();settle(a);a.mark(sticky("One"),-1);a.drafts.flush();settle(a);
+        File file=Drafts.path(a.book);assertTrue(file.exists());a.save(null,false);settle(a);
+        a.onActivityResult(MainActivity.WRITE,Activity.RESULT_CANCELED,null);settle(a);assertTrue(file.exists());
+        a.save(null,false);settle(a);Uri dest=Uri.parse("content://example.test/keep");
+        Shadows.shadowOf(a.getContentResolver()).registerOutputStream(dest,new ByteArrayOutputStream());
+        a.onActivityResult(MainActivity.WRITE,Activity.RESULT_OK,new Intent().setData(dest));settle(a);
+        assertFalse(a.book.dirty());assertFalse(file.exists());
+    }
+  }
+  @Test public void proofCorrectsOneRepeatedWord()throws Exception{
+    try(Book b=new Book(ctx,"chemistry.pdf")){
+        b.start(Collections.singletonList(blank()),false);
+        ArrayList<Scan.Word> words=new ArrayList<>(Arrays.asList(
+            new Scan.Word("Na",10,10,28,17,0,99,0,2,false),
+            new Scan.Word("Na",53,10,25,17,0,42,3,5,false),
+            new Scan.Word("H2O",12,100,46,18,0,77,6,9,false)));
+        Scan.Layer layer=new Scan.Layer("Na Na\nH2O",words,73);Map<Integer,Scan.Layer> map=Collections.singletonMap(0,layer);
+        Proof proof=new Proof(null,b,new int[]{0},map);assertTrue(proof.all.get(0).unsure());
+        assertEquals(1,proof.all.get(0).index);proof.all.get(0).change("NaCl");proof.all.get(1).change("H2O");
+        assertFalse(proof.all.get(0).unsure());assertEquals("Na NaCl\nH2O",proof.transcript());
+        assertFalse(b.dirty());Bitmap image=Proof.preview(b.state.page(),words.get(1));assertTrue(image.getWidth()>20);image.recycle();
+        Scan.apply(b,map);assertTrue(b.text(b.state.page()).contains("NaCl"));saveFixture(b.export(b.state.pages),"proof14.pdf");
+        b.undo();assertFalse(b.dirty());assertNull(b.state.page().scan);
+    }
+  }
+  @Test public void searchAmongOpenBooks()throws Exception{
+    try(Book b=new Book(ctx,"one.pdf");Book c=new Book(ctx,"two.pdf");Book d=new Book(ctx,"private.pdf")){
+        Leaf first=blank();first.marks.add(MainActivity.sampleLine("alpha delta",12,12,15,Color.BLUE));
+        Leaf hide=first.copy();hide.marks.add(new Mark(REDACT,Color.BLACK,1));
+        b.start(Arrays.asList(first,hide),true);c.start(Arrays.asList(blank(),first.copy()),true);d.start(Collections.singletonList(first.copy()),false);d.locked=true;
+        List<Book> list=Arrays.asList(b,c,d);Reading.Cross hits=Reading.across(list,"Delta",new AtomicBoolean(),s->{});
+        assertEquals(2,hits.rows.size());assertEquals(1,hits.excluded);assertSame(b,hits.targets.get(hits.rows.get(0)));
+        assertEquals(1,hits.rows.get(1).page);assertSame(c,hits.targets.get(hits.rows.get(1)));
+        assertTrue(Reading.across(list,"alpha",new AtomicBoolean(true),s->{}).rows.isEmpty());
+    }
+  }
+  @Test public void studyDeckSurvivesReopenAndReorder()throws Exception{
+    try(Book b=new Book(ctx,"class.pdf")){
+        Leaf p=blank();p.marks.add(sticky(Cards.encode("How many protons in carbon?","Six protons.")));p.marks.add(sticky("Just a note."));
+        Leaf q=blank();q.marks.add(sticky(Cards.encode("What is the formula of water?","H2O\nTwo hydrogen atoms and one oxygen atom.")));
+        b.start(Arrays.asList(p,q),true);File source=b.export(b.state.pages);saveFixture(source,"cards14.pdf");
+        b.start(b.readFile(source,null,""),false);b.relocate(1,0);
+        List<Cards.Card> deck=Cards.load(b,new AtomicBoolean());assertEquals(2,deck.size());
+        assertEquals(0,deck.get(0).origin.page);assertTrue(deck.get(0).answer.startsWith("H2O"));
+        assertEquals(1,deck.get(1).origin.page);
+        Cards.Round round=new Cards.Round(deck);Cards.Card first=round.pending.peekFirst();
+        round.score(false);assertEquals(2,round.pending.size());assertNotSame(first,round.pending.peekFirst());
+        round.score(true);assertSame(first,round.pending.peekFirst());round.score(true);
+        assertTrue(round.pending.isEmpty());assertEquals(1,round.retries);
+        File practice=Cards.worksheet(b,deck,false,new AtomicBoolean()),key=Cards.worksheet(b,deck,true,new AtomicBoolean());
+        saveFixture(practice,"questions14.pdf");saveFixture(key,"answers14.pdf");
+        List<Leaf> questions=b.readFile(practice,null,""),answers=b.readFile(key,null,"");
+        assertEquals(1,questions.size());assertEquals(2,answers.size());
+        String s=b.text(questions.get(0));assertTrue(s.contains("formula of water"));assertFalse(s.contains("H2O"));assertFalse(s.contains("Six protons"));
+        assertTrue(b.text(answers.get(1)).contains("Six protons"));
+        try(PDDocument check=b.load(practice,"")){assertTrue(check.getPage(0).getAnnotations().isEmpty());}
+        assertThrows(InterruptedIOException.class,()->Cards.worksheet(b,deck,true,new AtomicBoolean(true)));
+        b.changedPage().marks.add(new Mark(REDACT,Color.BLACK,1));
+        assertThrows(IOException.class,()->Cards.load(b,new AtomicBoolean()));
+        assertThrows(IOException.class,()->Cards.worksheet(b,deck,true,new AtomicBoolean()));
+    }
+  }
+  @Test public void longPracticeCardsAndSeparateKey()throws Exception{
+    try(Book b=new Book(ctx,"long-cards.pdf")){
+        b.start(Collections.singletonList(blank()),false);ArrayList<Cards.Card> cards=new ArrayList<>();
+        for(int i=0;i<16;i++){
+            String s=Cards.encode("Question "+i+" on the last chapter","Answer line "+i+"\n"+String.join(" ",Collections.nCopies(i==10?390:11,"Sodium"))+" end"+i);
+            cards.add(Cards.decode(new Review.Item(i,s,"Source")));
+        }
+        assertNull(Cards.decode(new Review.Item(0,"A note","Source")));
+        File file=Cards.worksheet(b,cards,true,new AtomicBoolean());saveFixture(file,"long14.pdf");
+        List<Leaf> pages=b.readFile(file,null,"");assertTrue(pages.size()>=6);
+        assertTrue(b.text(pages.get(pages.size()-1)).contains("end15"));
+    }
+  }
+  @Test public void marginsOnlyAffectThePreview(){
+    Bitmap page=Bitmap.createBitmap(400,600,Bitmap.Config.ARGB_8888);page.eraseColor(Color.WHITE);
+    assertSame(page,Study.trimWhite(page));
+    page.setPixel(80,120,Color.RED);page.setPixel(319,500,Color.BLUE);
+    Bitmap cut=Study.trimWhite(page);
+    assertEquals(260,cut.getWidth());assertEquals(401,cut.getHeight());
+    assertEquals(Color.RED,cut.getPixel(10,10));assertEquals(Color.BLUE,cut.getPixel(249,390));
+    assertEquals(400,page.getWidth());assertEquals(Color.RED,page.getPixel(80,120));
+    page.setPixel(0,0,Color.BLACK);page.setPixel(399,599,Color.BLACK);assertSame(page,Study.trimWhite(page));
+    page.eraseColor(Color.DKGRAY);assertSame(page,Study.trimWhite(page));
+    page.eraseColor(Color.WHITE);page.setPixel(200,300,Color.GREEN);
+    cut=Study.trimWhite(page);assertEquals(224,cut.getWidth());assertEquals(336,cut.getHeight());
+    Bitmap landscape=Bitmap.createBitmap(600,400,Bitmap.Config.ARGB_8888);landscape.eraseColor(Color.WHITE);
+    landscape.setPixel(1,55,Color.BLUE);landscape.setPixel(580,398,Color.BLACK);
+    cut=Study.trimWhite(landscape);assertEquals(596,cut.getWidth());assertEquals(360,cut.getHeight());
+  }
+  @Test public void proofAndPracticeScreens()throws Exception{
+    try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+        MainActivity a=c.get();a.sample();settle(a);
+        Proof p=new Proof(a,a.book,new int[]{0},Collections.singletonMap(0,new Scan.Layer("Al",new ArrayList<>(Collections.singletonList(new Scan.Word("Al",5,6,20,10,0,53,0,2,false))),53)));
+        p.summary();settle(a);AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();assertTrue(d.isShowing());d.dismiss();
+        p.review();settle(a);d=ShadowAlertDialog.getLatestAlertDialog();assertTrue(d.isShowing());input(d.getWindow().getDecorView()).setText("Al");d.dismiss();
+        a.cards.create("Six",null);d=ShadowAlertDialog.getLatestAlertDialog();
+        input(d.getWindow().getDecorView()).setText("How many?");d.getButton(-1).performClick();settle(a);
+        List<Cards.Card> deck=Cards.load(a.book,new AtomicBoolean());assertEquals(1,deck.size());
+        a.cards.practice(new Cards.Round(deck));settle(a);d=ShadowAlertDialog.getLatestAlertDialog();assertTrue(d.isShowing());
+        View root=d.getWindow().getDecorView();ArrayList<View> reveal=new ArrayList<>();
+        root.findViewsWithText(reveal,"Reveal answer",View.FIND_VIEWS_WITH_TEXT);
+        assertEquals(1,reveal.size());reveal.get(0).performClick();settle(a);
+        assertEquals(View.GONE,reveal.get(0).getVisibility());d.dismiss();
     }
   }
 }
