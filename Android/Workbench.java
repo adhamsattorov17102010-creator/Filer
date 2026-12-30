@@ -15,14 +15,56 @@ final class Workbench {
     Workbench(MainActivity a){this.a=a;}
     void tools(){
         LinearLayout body=a.col();a.pad(body,14,8);body.setBackgroundColor(a.card);
-        AlertDialog d=a.dialog("PDF tools").setNegativeButton("Close",null).create();
+        AlertDialog d=a.dialog(null).create();
+        LinearLayout panel=a.col();panel.setBackgroundColor(a.card);
+        LinearLayout header=a.row();a.pad(header,12,4);
+        TextView title=a.label("PDF tools",18,a.ink,true);a.pad(title,6,0);header.addView(title,a.expand());
+        EditText search=a.entry("");search.setSingleLine(true);search.setHint("Find tools");search.setVisibility(View.GONE);
+        header.addView(search,a.expand());
+        a.addIcon(header,"search","Search tools",()->{
+            boolean show=search.getVisibility()!=View.VISIBLE;
+            title.setVisibility(show?View.GONE:View.VISIBLE);search.setVisibility(show?View.VISIBLE:View.GONE);
+            if(show){
+                search.requestFocus();
+                search.post(()->a.getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(search,0));
+            }else{
+                search.setText("");a.getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(search.getWindowToken(),0);
+            }
+        });
+        a.addIcon(header,"close","Close",d::dismiss);
+        panel.addView(header);a.line(panel);
+        row(body,d,"split","Split view","Read two PDFs or compare pages",a.workspace::choose);
+        row(body,d,"select","Select text","Copy, highlight, underline or strike through",()->a.select(SELECT));
+        row(body,d,"export","Export a copy","Password, compression, text, ZIP or images",a.output::menu);
+        row(body,d,"audio","Read aloud","Use an installed offline voice",a.reading::aloud);
+        row(body,d,"bookmark","Bookmarks","Save a place or pin this PDF",a.workspace::places);
         row(body,d,"scan","Scan & OCR","Make scans searchable offline",this::scan);
         row(body,d,"replace","Edit existing text","Replace a line or paragraph",this::replace);
         row(body,d,"field","Forms","Add fields or fill a PDF form",this::forms);
         row(body,d,"redact","Redact","Remove a region in an image-only copy",this::redact);
         row(body,d,"cert","Sign with certificate","Use an identity from Android",this::sign);
+        row(body,d,"text","Headers and page numbers","Label selected pages in one step",a.output::labelPages);
         row(body,d,"pages","Organize pages","Reorder, merge, rotate or extract",a::grid);
-        ScrollView sc=new ScrollView(a);sc.addView(body);d.setView(sc);d.show();
+        row(body,d,"split",a.prefs.getBoolean("compact",false)?"Show tool labels":"Compact toolbar","Change the space used by tools",a::compact);
+        TextView empty=a.label("No matching tools",14,a.muted,false);empty.setVisibility(View.GONE);a.pad(empty,8,15);body.addView(empty);
+        ScrollView sc=new ScrollView(a);sc.addView(body);panel.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(android.text.Editable text){
+                String q=text.toString().trim().toLowerCase(Locale.ROOT);
+                boolean match=false;
+                for(int i=0;i<body.getChildCount()-1;i++){
+                    View view=body.getChildAt(i);boolean ok=view.getTag().toString().contains(q);
+                    view.setVisibility(ok?View.VISIBLE:View.GONE);match|=ok;
+                }
+                empty.setVisibility(match?View.GONE:View.VISIBLE);sc.scrollTo(0,0);
+            }
+        });
+        d.setView(panel);d.show();
+        Window win=d.getWindow();win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        win.setLayout(Math.min(a.dp(510),a.getResources().getDisplayMetrics().widthPixels-a.dp(10)),Math.min(a.dp(760),(int)(a.getResources().getDisplayMetrics().heightPixels*.90)));
+        if(a.getResources().getConfiguration().screenWidthDp<570)win.setGravity(Gravity.BOTTOM);
     }
     void row(LinearLayout group,AlertDialog d,String glyph,String name,String detail,Runnable action){
         LinearLayout item=a.row();a.pad(item,5,10);
@@ -30,7 +72,7 @@ final class Workbench {
         item.addView(i,a.lp(a.dp(39),a.dp(39)));a.gap(item,11);
         LinearLayout labels=a.col();labels.addView(a.label(name,15,a.ink,true));a.gap(labels,3);
         labels.addView(a.label(detail,12,a.muted,false));item.addView(labels,a.expand());
-        a.tap(item,a.card,12,()->{d.dismiss();action.run();});group.addView(item);
+        item.setTag((name+" "+detail).toLowerCase(Locale.ROOT));a.tap(item,a.card,12,()->{d.dismiss();action.run();});group.addView(item);
     }
     void redact(){
         a.dialog("Redact in a separate copy").setMessage("Drag over everything to remove. Cover a little extra at each edge. All pages in the saved copy become images. This removes text layers, links, form fields and document metadata. The original remains unchanged.\n\nReview the saved copy before sharing. You can undo before closing.")
@@ -102,7 +144,7 @@ final class Workbench {
         LinearLayout panel=a.col();panel.setBackgroundColor(a.card);a.pad(panel,20,15);
         panel.addView(a.label("Recognize words on this device. Filer skips areas with selectable text when adding a search layer.",14,a.muted,false));
         a.gap(panel,14);panel.addView(a.label("Pages",14,a.ink,true));
-        EditText pages=a.entry(""+(b.state.index+1));pages.setSingleLine(true);pages.setHint("1-3,5,8-9");panel.addView(pages);
+        EditText pages=a.entry(""+(b.state.index+1));pages.setSingleLine(true);pages.setHint("1-3,5 or odd, even, all");panel.addView(pages);
         LinearLayout picks=a.row();picks.addView(a.pill("Current",a.tint,a.green,()->pages.setText(""+(b.state.index+1))));a.gap(picks,10);
         picks.addView(a.pill("All pages",a.tint,a.green,()->pages.setText("1-"+b.state.pages.size())));panel.addView(picks);
         a.gap(panel,17);panel.addView(a.label("Recognition language",14,a.ink,true));

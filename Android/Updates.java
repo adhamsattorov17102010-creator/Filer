@@ -18,7 +18,7 @@ final class Updates {
     static final String REPO="adhamsattorov17102010-creator/Filer";
     static final String WEB="https://github.com/"+REPO+"/releases";
     static final String FEED="https://api.github.com/repos/"+REPO+"/releases?per_page=50";
-    static final String MIME="application/vnd.android.package-archive",VERSION="1.1.0";
+    static final String MIME="application/vnd.android.package-archive",VERSION="1.2.0";
     static class Release {
         String name,url,digest,notes;long size;
     }
@@ -113,13 +113,19 @@ final class Updates {
             if(i==2)a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(WEB)));
         });
     }
-    void manual(){a.task("Checking GitHub…",Updates::check,r->{record();if(r==null)a.note("No newer Android release found.");else offer(r);},
+    void manual(){a.task("Checking GitHub…",Updates::check,r->{record();available=null;if(r==null)a.note("No newer Android release found.");else offer(r);},
         e->a.dialog("Update check unavailable").setMessage("Check your internet connection or try later.").setPositiveButton("OK",null).show(),null);}
     void record(){a.prefs.edit().putLong("checkTime",System.currentTimeMillis()).apply();}
+    Release available;
+    void showOnHome(){
+        if(available==null||!a.alive||a.isFinishing()||!a.hasWindowFocus()||a.book!=null||a.busy||a.workspace.restoring)return;
+        Release r=available;available=null;
+        if(a.prefs.getBoolean("auto",false)&&!r.name.equals(a.prefs.getString("skipVersion","")))offer(r);
+    }
     void automatic(){
         if(!a.prefs.getBoolean("auto",false)||System.currentTimeMillis()-a.prefs.getLong("checkTime",0)<86400000L)return;
         Thread t=new Thread(()->{try{Release r=check();record();a.runOnUiThread(()->{
-            if(r!=null&&a.alive&&!a.isFinishing()&&a.hasWindowFocus()&&a.book==null&&!a.busy)offer(r);
+            if(r!=null&&a.alive){available=r;showOnHome();}
         });}catch(Exception ignored){}},"Filer release check");t.setDaemon(true);t.start();
     }
     boolean clean(){
@@ -128,7 +134,10 @@ final class Updates {
     void offer(Release rel){
         String size=String.format(Locale.ROOT,"%.1f MB",rel.size/1000000d);
         a.dialog("Filer "+rel.name+" is available").setMessage("Android update  ·  "+size+"\n\n"+rel.notes)
-            .setNegativeButton("Later",null).setPositiveButton("Download",(d,k)->download(rel)).show();
+            .setNegativeButton("Later",null).setNeutralButton("Skip",(d,k)->{
+                a.prefs.edit().putString("skipVersion",rel.name).apply();
+                a.note("Skipped "+rel.name+". You can still check manually.");
+            }).setPositiveButton("Download",(d,k)->download(rel)).show();
     }
     void download(Release rel){
         if(!clean())return;AtomicBoolean stop=new AtomicBoolean();

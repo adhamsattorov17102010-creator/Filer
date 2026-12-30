@@ -4,7 +4,7 @@ Filer is a native PDF reader and editor for Android 8.0 and later. Document tool
 
 ## Try it
 
-Install **Filer.apk** from the [1.1.0 Android release](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/android-v1.1.0). Install over 1.0.0 to keep preferences and recent files. Tap **Try a sample PDF** on the first screen to experiment with a two-page document. You can open the tour again from the home menu.
+If you have Filer 1.1.0, save your work and choose **Home → ⋮ → Updates → Check for updates**. You can also get **Filer.apk** from the [1.2.0 Android release](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/android-v1.2.0). Install over your existing app to keep preferences and recent files. Tap **Try a sample PDF** on the first screen to experiment with a two-page document. You can open the tour again from the home menu.
 
 - Swipe at page fit to turn pages. Pinch or double-tap to zoom. Tap once in Read mode to hide the controls.
 - Tap the filename to switch between up to six open documents. Recent files remember their page where Android grants continuing access.
@@ -12,7 +12,21 @@ Install **Filer.apk** from the [1.1.0 Android release](https://github.com/adhams
 - Open the grid to reorder, rotate, copy, insert, delete or extract pages. Hold a thumbnail to drag it. The grid menu accepts ranges such as `1-3,5,8-9`.
 - Create a blank page, convert photos to a PDF or combine several PDFs. Search and copy selectable page text. Share, print or export a page as PNG.
 
-## Tools in 1.1.0
+## New in 1.2.0
+
+- **Split view** opens another document or a second page of the same PDF. Drag the divider, change the layout, swap views or tap **Link** to turn pages together. Each pane has its own zoom. Tap a pane to return to the full editor. Split mode is for reading.
+- **Reopen saved tabs** is on by default. Leave with the phone's Home control to restore eligible tabs, pages, zoom and split layout on the next normal launch. Close a PDF from its menu to remove the tab. The reader's back arrow goes to Home and keeps the tab. Protected files, unsaved new documents, passwords and unsaved changes are excluded. Turn reopening off in **Home → ⋮**.
+- Use the menu on a recent file to **Pin on Home**. Choose **Tools → Bookmarks** to save a named page locally. Bookmarks refer to page numbers. Check them after reordering a document. Pinning depends on ongoing permission from the file provider.
+- Tap **Select** and drag across words to copy, highlight, underline or strike through. You can also hold a word in Read mode. The original text stays in the PDF. Use Redact to remove private information. Search lists matching pages with snippets. OCR and unusual layouts can affect text order and positioning.
+- **Read aloud** uses the device's speech engine and requires a matching installed offline voice. Select a passage first, or read the current page.
+- In **Tools**, tap the search icon to filter commands. **Compact toolbar** hides tool labels. Hold an icon for its name. Use **Show tool labels** to restore the labels.
+- Create ruled or grid pages from Home or **Add pages**. Use **Headers and page numbers** for a repeated label or a template like `Page {n} of {total}`. Page selectors accept `odd`, `even`, `all` or ranges like `1-3,5,8-9`.
+- **Export a copy** can save plain text or a ZIP with one PDF, PNG or JPEG per selected page. Splitting pages is an organization tool. Verify exported content before sharing. For sensitive information use the redaction tool first.
+- **Compress** makes a separate image-only PDF for scans and shows the final size before saving. Text, links, forms and digital signatures are flattened. Some files may grow.
+- **Protect a PDF** creates a separate AES-256 password-protected copy. Keep your password safe. Opening a protected PDF in Filer requires Android 15 or newer. Keep original signed files.
+- **Skip** dismisses an update version from automatic reminders. A manual check still offers it.
+
+## Other document tools
 
 Tap **Tools** at the lower left of the reader.
 
@@ -21,13 +35,13 @@ Tap **Tools** at the lower left of the reader.
 - **Forms** creates editable text fields and checkboxes. Drag to draw and use **Move** to set an initial value. Save and reopen a copy to use **Fill an existing form**. This handles ordinary AcroForm text and checkbox fields. XFA and password fields are excluded.
 - **Redact** covers the selected region and rebuilds every exported page as a flattened image. The exported copy has no original document metadata, text layers, live fields or embedded attachments. The original document and undo history still exist. Review every exported page before sharing. Ordinary drawing, highlighting and text editing do not redact information.
 - **Sign with certificate** uses an RSA or EC identity selected through Android. Filer verifies the detached signature on the exported copy. Certificate trust depends on the recipient's trust settings. The handwritten **Sign** tool remains available. Keep original signed files. Editing or reorganizing a signed document can invalidate signatures.
-- The Home menu contains **Updates**. Check manually or opt in to daily checks at startup. Android-specific release tags use the format `android-v1.1.0`. Filer checks the release digest, Android package, version and signing certificate before handing the file to the Android installer. A user action is required to download and install an update. 1.0.0 users need to install this update manually.
+- The Home menu contains **Updates**. Check manually or opt in to daily checks at startup. Android-specific release tags use the format `android-v1.2.0`. Filer checks the release digest, Android package, version and signing certificate before handing the file to the Android installer. A user action is required to download and install an update. 1.0.0 users need to install this update manually.
 
 ## Saving and privacy
 
-Use **Save a copy** to keep your work. Check the copy before discarding the original. History is session-only. Closing an edited PDF prompts you to save changes, but Android can reclaim background processes without that prompt. Annotations become page content on export. Keep original forms, bookmarks and attachments, especially when reorganizing pages. Protected PDFs open read-only on supported Android 15+ devices.
+Use **Save a copy** to keep your work. Check the copy before discarding the original. Undo and redo history lasts for the current session. Closing an edited PDF prompts you to save changes, but Android can reclaim background processes without that prompt. Annotations become page content on export. Keep original forms, bookmarks and attachments, especially when reorganizing pages. Protected PDFs open read-only on supported Android 15+ devices.
 
-Files stay on the device unless you select a cloud provider, printing or sharing. See [Privacy](PRIVACY.md) for the camera, working files and the optional update connection.
+Document processing runs on this device. Read aloud sends the selected text to your Android speech engine. The file provider you choose may use cloud storage. See [Privacy](PRIVACY.md) for the camera, working files and the optional update connection.
 
 ## Build
 

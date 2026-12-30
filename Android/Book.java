@@ -28,13 +28,13 @@ import java.util.*;
 /** One document, with non-destructive page order and mark history. Heavy I/O runs on the worker. */
 final class Book implements Closeable {
     static final int HAND=0, PEN=1, HILITE=2, TEXT=3, BOX=4, INK=5, PHOTO=6, MOVE=7, RUBBER=8, LINE=9;
-    static final int REDACT=10,FIELD=11,CHECK=12,REPLACE=13,SCAN=14;
+    static final int REDACT=10,FIELD=11,CHECK=12,REPLACE=13,SCAN=14,SELECT=15;
     static final int MAX_PAGES=5000;
     final Context ctx;
     final File dir;
     String title;
     Uri original;
-    boolean locked;
+    boolean locked;float zoom=1;
     final ArrayList<Source> sources=new ArrayList<>();
     static class Source implements Closeable {
         File file;
@@ -328,13 +328,19 @@ final class Book implements Closeable {
         LinkedHashSet<Integer> pages=new LinkedHashSet<>();
         String normalized=input.trim().replace('–','-').replace('—','-').replaceAll("\\s*([,-])\\s*","$1");
         if(normalized.isEmpty())throw new IllegalArgumentException("Enter pages, such as 1-3,5,8-9.");
-        for(String token:normalized.split(",",-1)){
-            if(!token.matches("[0-9]{1,5}(-[0-9]{1,5})?"))throw new IllegalArgumentException("Use commas and ranges, such as 1-3,5.");
+        for(String token:normalized.toLowerCase(Locale.ROOT).split(",",-1)){
+            if(token.equals("all")||token.equals("odd")||token.equals("even")){
+                int every=token.equals("all")?1:2;
+                for(int n=token.equals("even")?1:0;n<count;n+=every)pages.add(n);
+                continue;
+            }
+            if(!token.matches("[0-9]{1,5}(-[0-9]{1,5})?"))throw new IllegalArgumentException("Use 1-3,5, odd, even or all.");
             String[] ends=token.split("-");
             int lo=Integer.parseInt(ends[0]),hi=Integer.parseInt(ends[ends.length-1]);
             if(lo<1||hi>count||lo>hi)throw new IllegalArgumentException("Choose ascending ranges from 1 to "+count+".");
             for(int i=lo;i<=hi;i++)pages.add(i-1);
         }
+        if(pages.isEmpty())throw new IllegalArgumentException("This selection has no pages.");
         int[] out=new int[pages.size()];int j=0;for(int i:pages)out[j++]=i;return out;
     }
     static Matrix transform(PDRectangle box,int rotation){

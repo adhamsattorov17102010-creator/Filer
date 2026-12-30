@@ -3,7 +3,9 @@ Filer for Android
 
 Filer opens PDFs and photos you choose through Android. Filer processes your files and recognizes English and Uzbek text on this device. Scan asks the camera app to save a new photo in a temporary private file. Filer removes that file after import or cancellation. Your camera app handles its own data separately. Filer has no advertising, account or analytics service.
 
-Working copies are stored in private cache. Closing a document removes its working folder. Old cache files left by interruptions and temporary share copies are cleaned at a later launch after a day. Recent filenames, document locations, page positions and preferences are stored locally. Use Clear under Recent to clear that list. Android can also clear app storage. Saved copies stay where you saved them.
+Working copies are stored in private cache. Closing a document removes its working folder. Old cache files left by interruptions and temporary share copies are cleaned at a later launch after a day. Recent filenames, document locations, reading positions, pinned files, local bookmark labels and preferences are stored on the device. Use Clear under Recent to clear that list. Remove pins and bookmarks separately. You can disable reopening saved tabs in the Home menu. Filer stores no PDF passwords or unsaved document bytes in the tab list. Android can also clear app storage. Saved copies stay where you saved them.
+
+Read aloud passes your chosen text to the Android speech engine, using a voice marked for offline use. The speech engine is a separate app and handles text under its own privacy policy.
 
 When you choose a cloud storage provider, share, print or copy text, Android and the selected service or recipient handle the data you send. For certificate signing you select an identity in Android. The signed document includes the certificate chain and subject name. Filer does not save your signing password or export the private key.
 

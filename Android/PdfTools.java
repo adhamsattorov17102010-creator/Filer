@@ -21,16 +21,24 @@ final class PdfTools {
     // Redaction uses a new document with one opaque pixel image per page. Never import
     // source page objects, hidden text, annotations, attachments, metadata or forms.
     static File flatten(Book b,List<Leaf> pages)throws IOException{
+        return imageCopy(b,pages,2250,.96f,new java.util.concurrent.atomic.AtomicBoolean(),s->{});
+    }
+    static File imageCopy(Book b,List<Leaf> pages,int edge,float quality,java.util.concurrent.atomic.AtomicBoolean cancel,Scan.Progress report)throws IOException{
+        if(b.locked||pages.isEmpty())throw new IOException("Choose an editable PDF.");
         File out=File.createTempFile("flat-",".pdf",b.dir);
+        boolean ready=false;
+        try{
         try(PDDocument doc=new PDDocument(MemoryUsageSetting.setupMixed(9*1024*1024).setTempDir(b.dir))){
+            int current=0;
             for(Leaf p:pages){
-                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-                Bitmap bitmap=Book.render(p,2250,(int)Math.min(3400000L,Runtime.getRuntime().maxMemory()/58),true);
+                if(cancel.get()||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                report.show("Processing page "+(++current)+" of "+pages.size());
+                Bitmap bitmap=Book.render(p,edge,(int)Math.min(3400000L,Runtime.getRuntime().maxMemory()/58),true);
                 try{
                     bitmap.setHasAlpha(false);
                     PDPage page=new PDPage(new PDRectangle(p.viewWidth(),p.viewHeight()));doc.addPage(page);
                     try(PDPageContentStream c=new PDPageContentStream(doc,page)){
-                        c.drawImage(JPEGFactory.createFromImage(doc,bitmap,.96f),0,0,p.viewWidth(),p.viewHeight());
+                        c.drawImage(JPEGFactory.createFromImage(doc,bitmap,quality),0,0,p.viewWidth(),p.viewHeight());
                     }
                 }finally{bitmap.recycle();}
             }
@@ -47,7 +55,8 @@ final class PdfTools {
                 if(count!=1||r.getFontNames().iterator().hasNext()||!page.getAnnotations().isEmpty())throw new IOException("Could not verify a redacted page.");
             }
         }
-        return out;
+        ready=true;return out;
+        }finally{if(!ready)out.delete();}
     }
     static void addWidget(PDDocument doc,PDPage page,Mark m,int serial)throws IOException{
         PDAcroForm form=doc.getDocumentCatalog().getAcroForm();

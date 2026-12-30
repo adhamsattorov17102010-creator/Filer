@@ -26,11 +26,14 @@ import org.json.*;
 import static dev.filer.reader.Book.*;
 
 public final class MainActivity extends Activity {
-    static final int OPEN=11,APPEND=12,COMBINE=13,PHOTOS=14,PLACE=15,WRITE=16,ADD_PHOTOS=17;
+    static final int OPEN=11,APPEND=12,COMBINE=13,PHOTOS=14,PLACE=15,WRITE=16,ADD_PHOTOS=17,SPLIT=18;
     static final int MATCH=-1,WRAP=-2;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     SharedPreferences prefs;
     final Workbench workbench=new Workbench(this);
+    final Output output=new Output(this);
+    final Reading reading=new Reading(this);
+    final Workspace workspace=new Workspace(this);
     final Updates updates=new Updates(this);
     TextView statusText;
     void progress(String line){runOnUiThread(()->{if(alive&&busy&&statusText!=null)statusText.setText(line);});}
@@ -79,11 +82,12 @@ public final class MainActivity extends Activity {
             Object stream=i.getParcelableExtra(Intent.EXTRA_STREAM);
             if(stream instanceof Uri)uri=(Uri)stream;
         }
-        if(saved!=null&&saved.getString("open")!=null)uri=Uri.parse(saved.getString("open"));
+        if(saved!=null&&workspace.enabled()&&prefs.contains("session2")&&capture==null)uri=null;
+        else if(saved!=null&&saved.getString("open")!=null)uri=Uri.parse(saved.getString("open"));
         if(uri!=null&&"content".equals(uri.getScheme())){
             if(i.getType()!=null&&i.getType().startsWith("image/"))consume(PHOTOS,Collections.singletonList(uri));
             else open(uri,"");
-        }
+        }else if(capture==null)workspace.restore();
     }
     static class Insets35{
         static void attach(FrameLayout r){
@@ -107,9 +111,13 @@ public final class MainActivity extends Activity {
         if(capture!=null)out.putString("capture",capture.toString());
         super.onSaveInstanceState(out);if(book!=null&&book.original!=null)out.putString("open",book.original.toString());
     }
-    @Override public void onPause(){remember();super.onPause();}
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(focus&&root!=null)root.post(updates::showOnHome);
+    }
+    @Override public void onPause(){if(workspace.pair!=null)workspace.pair.remember();remember();workspace.save();super.onPause();}
     @Override public void onDestroy(){
-        alive=false;if(workbench.running!=null)workbench.running.stop();if(paper!=null)paper.ticket++;
+        alive=false;reading.stop();if(workbench.running!=null)workbench.running.stop();if(paper!=null)paper.ticket++;
         for(Book b:tabs)worker.execute(b::close);worker.shutdown();super.onDestroy();
     }
     void palette(){
@@ -178,13 +186,16 @@ public final class MainActivity extends Activity {
         worker.execute(()->{
             try{T done=job.call();
                 runOnUiThread(()->{root.removeCallbacks(show);root.removeView(veil);busy=false;
-                    if(!alive){if(done instanceof Book)((Book)done).close();return;}
+                    if(!alive){if(done instanceof Book)((Book)done).close();else if(done instanceof Workspace.Restored)((Workspace.Restored)done).close();return;}
                     try{result.accept(done);}catch(Exception|OutOfMemoryError err){fail.accept(err);}});
             }catch(Exception|LinkageError|OutOfMemoryError ex){runOnUiThread(()->{busy=false;root.removeCallbacks(show);root.removeView(veil);if(alive)fail.accept(ex);});}
         });
     }
     void home(){
-        remember();book=null;paper=null;gridMode=false;focus=false;
+        remember();if(book!=null&&paper!=null)book.zoom=paper.zoom;
+        boolean leaving=book!=null;
+        book=null;paper=null;gridMode=false;focus=false;
+        if(leaving)workspace.save();
         root.removeAllViews();
         ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setClipToPadding(false);root.addView(sc);
         LinearLayout l=col();pad(l,20,16);sc.addView(l,new ScrollView.LayoutParams(MATCH,WRAP));
@@ -210,6 +221,7 @@ public final class MainActivity extends Activity {
                 fileRow(l,doc.title,(doc.dirty()?"Unsaved edits  ·  ":"")+"Page "+(doc.state.index+1)+" of "+doc.state.pages.size(),"close",()->activate(doc),()->{activate(doc);closeBook();});
             }
         }
+        workspace.pins(l);
         LinearLayout heading=row();heading.addView(label("Recent",19,ink,true),expand());
         List<Recent> recents=recents();
         if(!recents.isEmpty())heading.addView(pill("Clear",0,green,()->dialog("Clear recent files?").setMessage("Only the list and saved positions will be cleared. Your PDFs stay where they are.").setPositiveButton("Clear",(d,i)->{for(Recent r:recents)forget(r.uri);prefs.edit().remove("recent").apply();home();}).setNegativeButton("Cancel",null).show()));
@@ -222,9 +234,9 @@ public final class MainActivity extends Activity {
             TextView intro=label("Open a PDF to return to the same page later.",13,muted,false);intro.setGravity(Gravity.CENTER);empty.addView(intro);
             gap(empty,14);empty.addView(pill("Try a sample PDF",tint,green,this::sample));l.addView(empty,lp(MATCH,WRAP));
         }else for(Recent r:recents){
-            fileRow(l,r.name,"Page "+(r.page+1)+(r.pages>0?" of "+r.pages:""),"more",()->open(r.uri,""),()->menu(r.name,new String[]{"Open","Remove from recent"},i->{if(i==0)open(r.uri,"");else{forget(r.uri);home();}}));
+            fileRow(l,r.name,"Page "+(r.page+1)+(r.pages>0?" of "+r.pages:""),"more",()->open(r.uri,""),()->workspace.options(r));
         }
-        gap(l,25);
+        gap(l,25);root.post(updates::showOnHome);
     }
     void action(LinearLayout row,String key,String name,Runnable on){
         LinearLayout a=col();a.setGravity(Gravity.CENTER);tap(a,card,17,on);
@@ -239,11 +251,11 @@ public final class MainActivity extends Activity {
         l.addView(r,lp(MATCH,WRAP));gap(l,7);
     }
     void preferences(){
-        menu("Filer for Android",new String[]{dark?"Use light theme":"Use dark theme","Open the sample PDF","Updates","Privacy","About and licenses"},i->{
+        menu("Filer for Android",new String[]{dark?"Use light theme":"Use dark theme","Open the sample PDF","Updates","Privacy","About and licenses",workspace.enabled()?"Reopen saved tabs  ·  On":"Reopen saved tabs  ·  Off"},i->{
             if(i==0)theme();if(i==1)sample();
             if(i==2)updates.options();
             if(i==3)try(Scanner in=new Scanner(getAssets().open("PRIVACY.md"),"UTF-8")){in.useDelimiter("\\A");readText("Privacy",in.next());}catch(IOException e){error(e);}
-            if(i==4)about();
+            if(i==4)about();if(i==5)workspace.configure();
         });
     }
     void about(){
@@ -273,7 +285,7 @@ public final class MainActivity extends Activity {
         while(out.size()>22){
             Uri u=out.remove(out.size()-1).uri;
             boolean used=false;for(Book b:tabs)if(u.equals(b.original))used=true;
-            if(!used)try{getContentResolver().releasePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignore){}
+            if(!used&&!workspace.pinned(u))try{getContentResolver().releasePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignore){}
         }
         storeList(out);
     }
@@ -283,22 +295,42 @@ public final class MainActivity extends Activity {
     }
     void forget(Uri u){
         List<Recent> list=recents();list.removeIf(r->r.uri.equals(u));storeList(list);
-        try{getContentResolver().releasePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
+        workspace.releaseUnused(u);
     }
     int previousPage(Uri u){for(Recent r:recents())if(r.uri.equals(u))return r.page;return 0;}
     boolean room(){if(tabs.size()<6)return true;note("Close one of the six open documents first.");return false;}
     void activate(Book b){
-        remember();book=b;if(!tabs.contains(book))tabs.add(book);tool=HAND;focus=false;query="";pageAtSearch=-1;reader();
+        remember();if(book!=null&&paper!=null)book.zoom=paper.zoom;
+        book=b;if(!tabs.contains(book))tabs.add(book);tool=HAND;focus=false;query="";pageAtSearch=-1;reader();workspace.save();
     }
     void blankDoc(){
         if(!room())return;
-        menu("New PDF",new String[]{"A4 portrait","A4 landscape","US Letter","Square"},choice->{
+        menu("New PDF",new String[]{"A4 portrait","A4 landscape","US Letter","Square","Ruled notebook","Grid notebook"},choice->{
             try{
+                if(choice>=4){template(choice==5,true);return;}
                 Book b=new Book(this,"Untitled.pdf");Leaf p=Book.blank();
                 if(choice==1)p=new Leaf(null,0,842,595);if(choice==2)p=new Leaf(null,0,612,792);if(choice==3)p=new Leaf(null,0,600,600);
                 b.start(Collections.singletonList(p),true);activate(b);
             }catch(Exception ex){error(ex);}
         });
+    }
+    void template(boolean graph,boolean create){
+        Book current=book;
+        task("Preparing paper…",()->{
+            Book b=create?new Book(this,graph?"Grid notebook.pdf":"Ruled notebook.pdf"):current;
+            try{
+                Leaf p=Book.blank();int step=graph?18:24;
+                for(int y=74;y<814;y+=step)p.marks.add(rule(28,y,567,y,0xffc3d2dd));
+                if(graph){
+                    for(int x=28;x<568;x+=step)p.marks.add(rule(x,74,x,812,0xffc3d2dd));
+                }else p.marks.add(rule(70,35,70,816,0xffe9a3a1));
+                File f=b.export(Collections.singletonList(p));List<Leaf> sheets=b.readFile(f,null,"");
+                if(create)b.start(sheets,true);else b.add(sheets,b.state.index+1);return b;
+            }catch(Throwable e){if(create)b.close();throw e;}
+        },b->{if(create)activate(b);else update(true);});
+    }
+    static Mark rule(float x,float y,float u,float v,int color){
+        Mark line=new Mark(LINE,color,.6f);line.xy=new float[]{x,y,u,v};return line;
     }
     static Mark sampleLine(String s,float x,float y,float size,int color){
         Mark a=new Mark(TEXT,color,size);a.x=x;a.y=y;a.text=s;a.w=520;a.h=size*1.4f;return a;
@@ -350,10 +382,10 @@ public final class MainActivity extends Activity {
         },b->{activate(b);note("Review your scan. Use Tools for offline OCR.");});
     }
     void pick(int request){
-        if((request==OPEN||request==COMBINE||request==PHOTOS)&&!room())return;
+        if((request==OPEN||request==COMBINE||request==PHOTOS||request==SPLIT)&&!room())return;
         boolean image=request==PHOTOS||request==PLACE||request==ADD_PHOTOS;
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(image?"image/*":"application/pdf").addCategory(Intent.CATEGORY_OPENABLE);
-        if(request!=OPEN&&request!=PLACE)i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+        if(request!=OPEN&&request!=SPLIT&&request!=PLACE)i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try{startActivityForResult(i,request);}catch(ActivityNotFoundException ex){note("No file picker is available.");}
     }
@@ -374,24 +406,25 @@ public final class MainActivity extends Activity {
         if(list.isEmpty()&&data.getData()!=null)list.add(data.getData());
         if(!list.isEmpty())consume(request,list);
     }
-    void open(Uri uri,String pwd){
-        for(Book t:tabs)if(uri.equals(t.original)){activate(t);return;}
+    void open(Uri uri,String pwd){open(uri,pwd,false);}
+    void open(Uri uri,String pwd,boolean beside){
+        for(Book t:tabs)if(uri.equals(t.original)){if(beside)workspace.split(t);else activate(t);return;}
         if(!room())return;
         int start=previousPage(uri);
         task("Opening PDF…",()->{
             Book b=new Book(this,Book.name(this,uri));b.original=uri;
             try{b.start(b.read(uri,pwd),false);b.state.index=Math.min(b.state.pages.size()-1,Math.max(0,start));return b;}
             catch(Throwable e){b.close();throw e;}
-        },b->{persist(uri);activate(b);remember();if(b.locked)note("Protected document · Read only");},e->{
+        },b->{persist(uri);if(beside&&book!=null){remember(new Recent(uri,b.title,b.state.index,b.state.pages.size()));workspace.split(b);}else activate(b);remember();if(b.locked)note("Protected document · Read only");},e->{
             if(e instanceof InvalidPasswordException){
                 EditText entry=entry("");entry.setHint("Document password");entry.setSingleLine(true);
                 entry.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-                ask(pwd.isEmpty()?"Open protected PDF":"Try your password again",entry,"Open",v->open(uri,v));
+                ask(pwd.isEmpty()?"Open protected PDF":"Try your password again",entry,"Open",v->open(uri,v,beside));
             }else error(e);
         },null);
     }
     void consume(int request,List<Uri> uris){
-        if(request==OPEN){open(uris.get(0),"");return;}
+        if(request==OPEN||request==SPLIT){open(uris.get(0),"",request==SPLIT);return;}
         if(uris.size()>60){note("Choose up to 60 files at a time.");return;}
         if(request==PLACE&&book==null){note("Open the PDF again to insert your image.");return;}
         if(request==PLACE){
@@ -443,21 +476,22 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Cancel",null).setNeutralButton("Discard",(d,i)->removeBook()).show();
     }
     void removeBook(){
-        remember();Book old=book;tabs.remove(old);thumbs.evictAll();book=null;if(paper!=null)paper.ticket++;worker.execute(old::close);home();
+        remember();reading.clear();Book old=book;tabs.remove(old);thumbs.evictAll();book=null;if(paper!=null)paper.ticket++;worker.execute(old::close);home();workspace.releaseUnused(old.original);workspace.save();
     }
     @Override public void onBackPressed(){
         if(busy)return;
+        if(workspace.pair!=null){workspace.close();return;}
         if(gridMode){reader();return;}
-        if(book!=null){if(focus){toggleFocus();return;}if(tool!=HAND){select(HAND);return;}closeBook();return;}
+        if(book!=null){if(focus){toggleFocus();return;}if(tool!=HAND){select(HAND);return;}if(book.dirty())closeBook();else home();return;}
         for(Book t:tabs)if(t.dirty()){activate(t);closeBook();return;}
         finish();
     }
 
     void reader(){
-        gridMode=false;if(paper!=null)paper.ticket++;
+        gridMode=false;if(paper!=null){if(book.state.page()==paper.leaf)book.zoom=paper.zoom;paper.ticket++;}
         root.removeAllViews();LinearLayout body=col();root.addView(body);
         top=row();top.setBackgroundColor(card);pad(top,4,2);body.addView(top,lp(MATCH,dp(55)));
-        addIcon(top,"back","Close document",this::closeBook);
+        addIcon(top,"back","Home and open tabs",this::home);
         titleLabel=label("",15,ink,true);single(titleLabel);tap(titleLabel,0,8,this::switchDoc);
         titleLabel.setTooltipText("Switch documents");top.addView(titleLabel,new LinearLayout.LayoutParams(0,MATCH,1));
         if(!book.locked)addIcon(top,"search","Search document",this::search);
@@ -490,6 +524,7 @@ public final class MainActivity extends Activity {
         }else undoBtn=redoBtn=null;
         bottom.addView(nav,lp(MATCH,dp(48)));
         if(!book.locked){
+            boolean compact=prefs.getBoolean("compact",false);
             line(bottom);LinearLayout formats=row();formatRow=formats;pad(formats,9,1);
             modeLabel=label("",13,green,true);single(modeLabel);formats.addView(modeLabel,expand());
             TextView style=pill("Style",tint,green,this::style);pad(style,12,5);style.setMinHeight(0);
@@ -500,23 +535,24 @@ public final class MainActivity extends Activity {
             LinearLayout railBody=row();
             LinearLayout all=col();all.setGravity(Gravity.CENTER);all.setContentDescription("PDF tools");
             all.addView(new Icons(this,"all",dark?0xff062719:Color.WHITE,21),lp(dp(26),dp(25)));gap(all,2);
-            all.addView(label("Tools",11,dark?0xff062719:Color.WHITE,true),lp(WRAP,WRAP));tap(all,green,14,workbench::tools);
-            gap(railBody,6);railBody.addView(all,lp(dp(52),dp(56)));gap(railBody,2);
-            railBody.addView(rail,new LinearLayout.LayoutParams(0,dp(68),1));bottom.addView(railBody,lp(MATCH,dp(68)));
+            if(!compact)all.addView(label("Tools",11,dark?0xff062719:Color.WHITE,true),lp(WRAP,WRAP));all.setTooltipText("PDF tools");tap(all,green,14,workbench::tools);
+            gap(railBody,6);railBody.addView(all,lp(dp(compact?44:52),dp(compact?43:56)));gap(railBody,2);
+            railBody.addView(rail,new LinearLayout.LayoutParams(0,dp(compact?51:68),1));bottom.addView(railBody,lp(MATCH,dp(compact?51:68)));
             toolButtons.clear();
-            String[] names={"Read","Pen","Highlight","Text","Box","Sign","Image","Move","Erase","Line","Redact","Field","Check","Edit text","OCR"};
-            String[] glyphs={"book","pen","highlight","text","box","sign","photo","move","erase","line","redact","field","tick","replace","scan"};
-            for(int k:new int[]{HAND,PEN,HILITE,TEXT,INK,MOVE,RUBBER,BOX,LINE,PHOTO,REPLACE,SCAN,FIELD,CHECK,REDACT}){
+            String[] names={"Read","Pen","Highlight","Text","Box","Sign","Image","Move","Erase","Line","Redact","Field","Check","Edit text","OCR","Select"};
+            String[] glyphs={"book","pen","highlight","text","box","sign","photo","move","erase","line","redact","field","tick","replace","scan","select"};
+            for(int k:new int[]{HAND,SELECT,PEN,HILITE,TEXT,INK,MOVE,RUBBER,BOX,LINE,PHOTO,REPLACE,SCAN,FIELD,CHECK,REDACT}){
                 LinearLayout item=col();item.setGravity(Gravity.CENTER);
                 item.addView(new Icons(this,glyphs[k],ink,21),lp(dp(26),dp(25)));gap(item,2);
                 item.addView(label(names[k],11,ink,true),lp(WRAP,WRAP));item.setContentDescription(names[k]);item.setTooltipText(names[k]);
-                tools.addView(item,lp(dp(k==HILITE?74:k==REPLACE?66:57),dp(57)));toolButtons.put(k,item);
+                if(compact)item.getChildAt(2).setVisibility(View.GONE);
+                tools.addView(item,lp(dp(compact?46:k==HILITE?74:k==REPLACE?66:57),dp(compact?43:57)));toolButtons.put(k,item);
                 tap(item,0,13,()->pickTool(k));
             }
         }else formatRow=null;
         if(book.locked)tool=HAND;select(tool);
         top.setVisibility(focus?View.GONE:View.VISIBLE);bottom.setVisibility(focus?View.GONE:View.VISIBLE);
-        update(true);
+        update(true);paper.zoom=book.zoom;paper.updateMatrix();controls();
     }
     void toggleFocus(){if(tool!=HAND||busy||book==null||gridMode)return;focus=!focus;top.setVisibility(focus?View.GONE:View.VISIBLE);bottom.setVisibility(focus?View.GONE:View.VISIBLE);}
     void enable(View v,boolean value){if(v!=null){v.setEnabled(value);v.setAlpha(value?1f:.28f);}}
@@ -564,7 +600,7 @@ public final class MainActivity extends Activity {
             Icons icon=(Icons)item.getChildAt(0);icon.tint=chosen?green:muted;icon.invalidate();
             ((TextView)item.getChildAt(2)).setTextColor(chosen?green:muted);
         }
-        String[] hints={"","Draw on the page","Drag over a line","Tap to type or edit","Drag to draw a box","Write your signature","","Drag a mark or tap to edit","Tap a mark to remove it","Drag to draw a line","Cover information to remove","Drag to add a text field","Drag to place a checkbox"};
+        String[] hints={"","Draw on the page","Drag over a line","Tap to type or edit","Drag to draw a box","Write your signature","","Drag a mark or tap to edit","Tap a mark to remove it","Drag to draw a line","Cover information to remove","Drag to add a text field","Drag to place a checkbox","","","Tap a word or drag across text"};
         modeLabel.setText(hints[k]);formatRow.setVisibility(k==HAND?View.GONE:View.VISIBLE);
         ((LinearLayout)formatRow).getChildAt(1).setVisibility(k==MOVE||k==RUBBER||k>=REDACT?View.GONE:View.VISIBLE);
     }
@@ -702,19 +738,7 @@ public final class MainActivity extends Activity {
             if(i<1||i>book.state.pages.size())throw new IllegalArgumentException("Choose 1 to "+book.state.pages.size());go(i-1);
         });
     }
-    void search(){
-        EditText t=entry(query);t.setSingleLine(true);t.setHint("Word or phrase");
-        ask("Find in PDF",t,query.isEmpty()?"Find":"Find next",value->{
-            String term=value.trim();if(term.isEmpty())throw new IllegalArgumentException("Enter text to find.");
-            int start=book.state.index;if(term.equalsIgnoreCase(query)&&pageAtSearch==start)start++;
-            int first=start;query=term;Book b=book;AtomicBoolean stop=new AtomicBoolean();
-            task("Searching pages…",()->b.find(b.state.pages,first,term,stop),index->{
-                if(stop.get())return;
-                if(index<0){dialog("No match").setMessage("Image-only pages may need text recognition.").setPositiveButton("Scan & OCR",(d,i)->workbench.scan()).setNegativeButton("Close",null).show();return;}
-                pageAtSearch=index;go(index);note("Found on page "+(index+1)+". Search again for the next page.");
-            },this::error,stop);
-        });
-    }
+    void search(){reading.search();}
     void readText(String title,String s){
         TextView body=label(s.isEmpty()?"No readable text on this page.":s,15,ink,false);body.setTextIsSelectable(true);
         body.setLineSpacing(0,1.2f);pad(body,18,16);body.setBackgroundColor(card);
@@ -725,27 +749,38 @@ public final class MainActivity extends Activity {
         });box.show();
     }
     void more(){
+        String toolbar=prefs.getBoolean("compact",false)?"Show tool labels":"Compact toolbar";
         String nightMode=night?"Light paper":"Dark paper",themeName=dark?"Light interface":"Dark interface";
-        String[] items=book.locked?new String[]{"Switch documents",nightMode,themeName,"Close PDF"}:
-            new String[]{"PDF tools","Switch documents","Share PDF","Print","Export page as PNG","Extract pages","Add pages","Page text",nightMode,themeName,"Close PDF"};
+        String[] items=book.locked?new String[]{"Switch documents","Split view",nightMode,themeName,"Close PDF"}:
+            new String[]{"PDF tools","Switch documents","Split view","Bookmarks","Read aloud","Share PDF","Print","Export a copy","Extract pages","Add pages","Page text",toolbar,nightMode,themeName,"Close PDF"};
         menu("Document",items,i->{
             String item=items[i];
             if(item.equals("PDF tools"))workbench.tools();
             else if(item.equals("Switch documents"))switchDoc();
+            else if(item.equals("Split view"))workspace.choose();
+            else if(item.equals("Bookmarks"))workspace.places();
+            else if(item.equals("Read aloud"))reading.aloud();
             else if(item.equals("Close PDF"))closeBook();
             else if(item.equals(nightMode)){night=!night;prefs.edit().putBoolean("night",night).apply();paper.setBackgroundColor(night?0xff080b0a:desk);paper.invalidate();}
             else if(item.equals(themeName))theme();
+            else if(item.equals(toolbar))compact();
             else if(item.equals("Page text")){Book b=book;task("Reading text…",()->b.text(b.state.page()),s->readText("Page "+(b.state.index+1),s));}
             else if(item.equals("Add pages"))addPages();
             else if(item.equals("Extract pages"))pageRange(0);
-            else if(item.equals("Export page as PNG"))png();
+            else if(item.equals("Export a copy"))output.menu();
             else if(item.equals("Share PDF"))share();
             else if(item.equals("Print"))printDoc();
         });
     }
+    void compact(){
+        boolean hide=!prefs.getBoolean("compact",false);
+        prefs.edit().putBoolean("compact",hide).apply();
+        reader();if(hide)note("Hold an icon for its name.");
+    }
     void addPages(){
-        menu("Insert after page "+(book.state.index+1),new String[]{"Blank page","Pages from a PDF","Photos"},choice->{
+        menu("Insert after page "+(book.state.index+1),new String[]{"Blank page","Pages from a PDF","Photos","Ruled page","Grid page"},choice->{
             if(choice==0){book.add(Collections.singletonList(Book.blank()),book.state.index+1);update(true);}
+            else if(choice>=3)template(choice==4,false);
             else pick(choice==1?APPEND:ADD_PHOTOS);
         });
     }
@@ -754,7 +789,7 @@ public final class MainActivity extends Activity {
         public int sizeOf(Leaf k,Bitmap v){return v.getAllocationByteCount();}
     };
     @Override public void onConfigurationChanged(Configuration c){
-        super.onConfigurationChanged(c);if(gridMode&&!busy)grid();
+        super.onConfigurationChanged(c);workspace.resized();if(gridMode&&!busy)grid();
     }
     void grid(){
         if(paper!=null)paper.ticket++;
@@ -767,7 +802,7 @@ public final class MainActivity extends Activity {
             enable(addIcon(bar,"undo","Undo",()->{book.undo();grid();}),!book.undo.isEmpty());
             enable(addIcon(bar,"redo","Redo",()->{book.redo();grid();}),!book.redo.isEmpty());
             addIcon(bar,"add","Insert pages",this::addPages);
-            addIcon(bar,"more","Page actions",()->menu("Pages",new String[]{"Extract to PDF","Delete pages","Rotate pages","Keep only selected pages","Save a copy"},k->{if(k==4)save(null,false);else pageRange(k);}));
+            addIcon(bar,"more","Page actions",()->menu("Pages",new String[]{"Extract to PDF","Delete pages","Rotate pages","Keep only selected pages","Save a copy","Split into PDFs · ZIP","Headers and page numbers"},k->{if(k==4)save(null,false);else if(k==5)output.export(Output.SPLIT);else if(k==6)output.labelPages();else pageRange(k);}));
         }
         TextView hint=label(book.locked?"Tap a page to open it.":"Tap to open. Hold and drag to reorder.",13,muted,false);
         hint.setGravity(Gravity.CENTER);pad(hint,8,12);body.addView(hint,lp(MATCH,WRAP));
@@ -840,7 +875,7 @@ public final class MainActivity extends Activity {
         });
     }
     void pageRange(int action){
-        EditText t=entry("");t.setHint("1-3,5,8-9");t.setSingleLine(true);
+        EditText t=entry("");t.setHint("1-3,5,8-9 or odd, even, all");t.setSingleLine(true);
         ask(new String[]{"Extract pages","Delete pages","Rotate pages","Keep pages"}[action],t,action==0?"Export":"Apply",value->{
             int[] pick=Book.range(value,book.state.pages.size());ArrayList<Leaf> list=new ArrayList<>();
             for(int i:pick)list.add(book.state.pages.get(i));
@@ -896,7 +931,7 @@ public final class MainActivity extends Activity {
         },actualName->{
             boolean close=closeAfter;
             if(fullSave){
-                book.saved=outputFrame;book.original=dest;book.title=actualName;persist(dest);remember();
+                book.saved=outputFrame;book.original=dest;book.title=actualName;persist(dest);remember();workspace.save();
             }else if(outputMime.equals("application/pdf")){persist(dest);remember(new Recent(dest,actualName,0,0));}
             clearExport();note("Saved "+actualName);
             if(close&&!book.dirty())removeBook();else update(false);

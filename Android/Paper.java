@@ -8,6 +8,10 @@ import static dev.filer.reader.Book.*;
 /** Rendering and all touch input use one transform between screen and PDF points. */
 final class Paper extends View {
     final MainActivity host;
+    Workspace.Pane pane;
+    Reading.Words words;
+    List<Reading.Word> selected;
+    RectF selection;
     final float density;
     final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     final Paint shadow=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -32,7 +36,13 @@ final class Paper extends View {
         shadow.setColor(Color.WHITE);shadow.setShadowLayer(6*density,0,2*density,0x33000000);
         gestures=new GestureDetector(a,new GestureDetector.SimpleOnGestureListener(){
             public boolean onDown(MotionEvent e){return true;}
-            public boolean onSingleTapConfirmed(MotionEvent e){if(host.tool==HAND&&!multi&&isAttachedToWindow())host.toggleFocus();return true;}
+            public boolean onSingleTapConfirmed(MotionEvent e){if(host.tool==HAND&&!multi&&isAttachedToWindow()&&!host.busy){if(pane!=null)pane.full();else host.toggleFocus();}return true;}
+            public void onLongPress(MotionEvent e){
+                if(pane==null&&!multi&&host.tool==HAND&&host.book!=null&&!host.book.locked&&isAttachedToWindow()&&!host.busy){
+                    float[] q=toPage(e.getX(),e.getY());multi=true;
+                    host.reading.select(new RectF(q[0],q[1],q[0],q[1]));
+                }
+            }
             public boolean onDoubleTap(MotionEvent e){setZoom(zoom>1.05f?1:2.25f,e.getX(),e.getY());return true;}
         });
         pinch=new ScaleGestureDetector(a,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
@@ -52,8 +62,9 @@ final class Paper extends View {
     }
     void show(Leaf p,boolean reset){
         if(reset||leaf==null||p.source!=leaf.source||p.number!=leaf.number||p.turn!=leaf.turn){
-            zoom=1;panX=panY=0;base=null;
+            ticket++;zoom=1;panX=panY=0;base=null;
         }
+        if(p!=leaf){selected=null;words=null;selection=null;}
         leaf=p;preview=null;picked=-1;active=false;updateMatrix();invalidate();
         if(base==null)requestBitmap();
     }
@@ -65,7 +76,7 @@ final class Paper extends View {
         host.worker.execute(()->{
             if(id!=ticket)return;
             try{
-                int max=(int)Math.min(4800000L,Runtime.getRuntime().maxMemory()/42);
+                int max=(int)Math.min(4800000L,Runtime.getRuntime().maxMemory()/(pane==null?42:70));
                 Bitmap b=Book.render(target,edge,max,false);
                 host.runOnUiThread(()->{if(ticket==id&&isAttachedToWindow()){base=b;rendering=false;invalidate();}else b.recycle();});
             }catch(Exception|LinkageError|OutOfMemoryError e){
@@ -75,7 +86,7 @@ final class Paper extends View {
     }
     protected void onAttachedToWindow(){super.onAttachedToWindow();post(refresh);}
     protected void onDetachedFromWindow(){super.onDetachedFromWindow();ticket++;removeCallbacks(refresh);}
-    protected void onSizeChanged(int w,int h,int oldW,int oldH){updateMatrix();removeCallbacks(refresh);post(refresh);}
+    protected void onSizeChanged(int w,int h,int oldW,int oldH){updateMatrix();removeCallbacks(refresh);postDelayed(refresh,pane!=null&&oldW>0&&base!=null?180:0);}
     void updateMatrix(){
         if(leaf==null)return;
         float w=leaf.viewWidth(),h=leaf.viewHeight();
@@ -101,6 +112,15 @@ final class Paper extends View {
             c.drawBitmap(base,null,new RectF(0,0,leaf.width,leaf.height),bitmapPaint);c.restore();
         }
         Book.overlay(leaf,c,picked);
+        if(selected!=null||selection!=null){
+            brush.reset();brush.setColor(0x6643b2fa);
+            if(selected!=null)for(Reading.Word word:selected)c.drawRect(word.box,brush);
+            if(selection!=null){
+                brush.setColor(0x393fbdf2);c.drawRect(selection,brush);
+                brush.setStyle(Paint.Style.STROKE);brush.setStrokeWidth(1.3f*density/factor);brush.setColor(0xff009464);
+                c.drawRect(selection,brush);
+            }
+        }
         if(preview!=null){c.save();c.concat(turnMatrix(leaf,preview.turn,leaf.turn));preview.paint(c,brush);c.restore();}
         if(active&&count>=2){
             brush.reset();brush.setAntiAlias(true);brush.setStyle(Paint.Style.STROKE);brush.setStrokeWidth(host.thickness());
@@ -126,7 +146,7 @@ final class Paper extends View {
         points[count++]=x;points[count++]=y;
         if(count==2)trace.moveTo(x,y);else trace.lineTo(x,y);
     }
-    void cancel(){preview=null;active=false;count=0;picked=-1;trace.reset();invalidate();}
+    void cancel(){selection=null;selected=null;preview=null;active=false;count=0;picked=-1;trace.reset();invalidate();}
     void newDrawing(float[] q){
         if(host.tool==BOX||host.tool==LINE||host.tool==FIELD||host.tool==CHECK||host.tool==REDACT){
             float[] t=toPage(sx,sy);
@@ -151,11 +171,17 @@ final class Paper extends View {
             if(op==MotionEvent.ACTION_MOVE&&zoom>1.01f){panX+=x-px;panY+=y-py;updateMatrix();invalidate();}
             if(op==MotionEvent.ACTION_UP&&zoom<=1.01f){
                 float dx=x-sx,dy=y-sy;
-                if(Math.max(Math.abs(dx),Math.abs(dy))>54*density)host.step((Math.abs(dx)>Math.abs(dy)?dx:dy)<0?1:-1);
+                if(Math.max(Math.abs(dx),Math.abs(dy))>54*density){int delta=(Math.abs(dx)>Math.abs(dy)?dx:dy)<0?1:-1;if(pane!=null)pane.step(delta);else host.step(delta);}
             }
             px=x;py=y;return true;
         }
         float[] q=toPage(x,y);
+        if(tool==SELECT){
+            float[] start=toPage(sx,sy);RectF area=new RectF(start[0],start[1],q[0],q[1]);area.sort();
+            if(op==MotionEvent.ACTION_UP){cancel();host.reading.select(area);}
+            else{selection=area;invalidate();}
+            return true;
+        }
         if(op==MotionEvent.ACTION_DOWN){
             if(q[0]<0||q[1]<0||q[0]>leaf.viewWidth()||q[1]>leaf.viewHeight())return true;
             active=true;

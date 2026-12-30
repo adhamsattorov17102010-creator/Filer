@@ -304,7 +304,7 @@ public class Check {
     return new org.json.JSONObject().put("tag_name",tag).put("assets",new org.json.JSONArray().put(asset));
   }
   @Test public void androidReleases()throws Exception{
-    assertNull(Updates.latest(new org.json.JSONArray().put(release("1.0.0")).put(release("1.1.0")).toString()));
+    assertNull(Updates.latest(new org.json.JSONArray().put(release("1.0.0")).put(release("1.1.0")).put(release("1.2.0")).toString()));
     org.json.JSONArray list=new org.json.JSONArray().put(release("1.8.0")).put(release("1.12.1")).put(release("1.2.0"))
        .put(release("1.14.0").put("draft",true)).put(release("6.2.0").put("tag_name","v6.2.0"));
     org.json.JSONObject external=release("9.0.0");external.getJSONArray("assets").getJSONObject(0).put("browser_download_url","https://example.invalid/Filer.apk");
@@ -379,6 +379,181 @@ public class Check {
       b.start(b.readFile(f,null,""),false);assertTrue(b.text(b.state.page()).isEmpty());
       Scan.Job j=new Scan.Job(b,new int[]{0},"eng",s->{});j.stop();assertTrue(j.cancelled.get());assertFalse(b.dirty());
       assertEquals(0,j.run().size());
+    }
+  }
+  @Test public void expandedPageRanges(){
+    assertArrayEquals(new int[]{0,2,4},range("odd",5));
+    assertArrayEquals(new int[]{1,3,0,2},range("EVEN,1-3",5));
+    assertArrayEquals(new int[]{0,1,2},range("all",3));
+    assertThrows(IllegalArgumentException.class,()->range("even",1));
+    assertThrows(IllegalArgumentException.class,()->range("even,,3",4));
+  }
+  @Test public void twoViews()throws Exception{
+    try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=controller.get();a.sample();settle(a);Book b=a.book;
+      a.workspace.split(b);snap(a,"pair-start",360,700);settle(a);
+      Workspace.Split pair=a.workspace.pair;assertNotNull(pair);
+      assertSame(pair.left.b,pair.right.b);assertEquals(1,pair.right.index);
+      assertEquals(0,pair.left.index);assertNotNull("First pane",pair.left.paper.base);assertNotNull("Second pane",pair.right.paper.base);
+      snap(a,"pair",360,700);pair.left.paper.setZoom(2,50,70);assertEquals(1,pair.right.paper.zoom,0.01);
+      pair.right.move(0);assertEquals(0,pair.left.index);pair.link.performClick();pair.left.move(1);assertEquals(1,pair.right.index);
+      pair.mode=1;pair.ratio=.4f;pair.swapped=true;pair.layout();snap(a,"pair-wide",830,390);settle(a);
+      assertSame(pair.right.group,pair.canvas.getChildAt(0));assertTrue(pair.left.paper.getWidth()>pair.right.paper.getWidth());
+      pair.open(pair.left);settle(a);assertSame(b,a.book);assertEquals(1,b.state.index);assertNull(a.workspace.pair);
+      assertFalse(b.dirty());assertEquals(2,a.paper.zoom,.01);
+      a.sample();settle(a);Book other=a.book;other.title="Exam.pdf";a.workspace.split(b);snap(a,"pair-other",360,720);settle(a);
+      assertNotSame(a.workspace.pair.left.b,a.workspace.pair.right.b);a.workspace.pair.right.move(0);
+      assertEquals(0,other.state.index);a.workspace.pair.right.full();assertEquals(b,a.book);
+      assertNotNull(a.paper);assertEquals(2,a.tabs.size());a.go(1);a.onBackPressed();assertNull(a.book);assertEquals(2,a.tabs.size());
+    }
+  }
+  @Test public void restoreViewAndPins()throws Exception{
+    Uri saved=Uri.parse("content://local/test-notes.pdf");
+    try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=controller.get();a.sample();settle(a);Book b=a.book;b.original=saved;
+      byte[] bytes=java.nio.file.Files.readAllBytes(b.sources.get(0).file.toPath());
+      Shadows.shadowOf(a.getContentResolver()).registerInputStreamSupplier(saved,()->new ByteArrayInputStream(bytes));
+      a.go(1);a.paper.setZoom(2,35,23);
+      a.workspace.toggle(a.recents().get(0));a.forget(saved);assertTrue(a.workspace.pinned(saved));
+      a.workspace.place(b,1,"Exam");assertEquals("Exam",a.workspace.places(b).get(1));
+      a.workspace.save();String state=a.prefs.getString("session2","");assertTrue(state.contains("test-notes"));
+      b.locked=true;a.workspace.save();assertFalse(a.prefs.getString("session2","").contains("test-notes"));b.locked=false;
+      a.workspace.save();a.tabs.clear();a.book=null;b.close();a.home();
+      assertTrue(a.workspace.restore());settle(a);assertNotNull(a.book);assertEquals(1,a.book.state.index);
+      assertEquals(2,a.paper.zoom,.01);assertEquals("Exam",a.workspace.places(a.book).get(1));
+      a.workspace.split(a.book);a.workspace.pair.linked=true;a.workspace.save();
+      String pair=a.prefs.getString("session2","");assertTrue(pair.contains("split"));
+      a.workspace.close();a.workspace.place(a.book,1,null);assertTrue(a.workspace.places(a.book).isEmpty());
+      a.closeBook();assertFalse(a.workspace.restore());
+    }
+  }
+  @Test public void textMapSelection()throws Exception{
+    try(Book b=new Book(ctx,"test.pdf")){
+      Leaf p=blank();p.marks.add(MainActivity.sampleLine("Study notes",40,100,22,Color.BLACK));
+      b.start(b.readFile(b.export(Collections.singletonList(p)),null,""),false);
+      Reading.Words map=new Reading.Words(b,b.state.page());
+      assertEquals("Study notes",Reading.plain(map.list));
+      List<Reading.Word> selected=map.select(new RectF(54,115,54,115),10);
+      assertEquals("Study",Reading.plain(selected));assertTrue(map.select(new RectF(510,112,546,130),5).isEmpty());
+      Reading.annotate(b,map.list,1,Color.YELLOW,Color.BLACK);assertTrue(b.dirty());
+      assertEquals(1,b.state.page().marks.size());assertEquals(HILITE,b.state.page().marks.get(0).type);
+      Reading.annotate(b,selected,2,Color.YELLOW,Color.BLUE);Reading.annotate(b,selected,3,Color.YELLOW,Color.RED);
+      saveFixture(b.export(b.state.pages),"markup12.pdf");b.undo();b.undo();b.undo();assertFalse(b.dirty());
+      b.turn(0);map=new Reading.Words(b,b.state.page());assertEquals("Study",Reading.plain(map.select(new RectF(727,54,727,54),10)));
+      Reading.annotate(b,map.list,2,Color.YELLOW,Color.BLUE);
+      Mark under=b.state.page().marks.get(0);assertEquals(0,under.turn);assertEquals(under.xy[1],under.xy[3],.01f);
+      assertTrue(under.xy[1]>120&&under.xy[1]<130);
+      b.changedPage().marks.add(new Mark(REDACT,Color.BLACK,1));
+      assertThrows(IOException.class,()->new Reading.Words(b,b.state.page()));
+    }
+  }
+  @Test public void searchAndReading()throws Exception{
+    try(Book b=new Book(ctx,"phrase.pdf")){
+      Leaf first=blank(),second=blank(),third=blank();
+      first.marks.add(MainActivity.sampleLine("Hello\nworld hello",25,50,16,Color.BLACK));
+      second.marks.add(MainActivity.sampleLine("Hello",25,54,18,Color.BLACK));
+      second.marks.add(new Mark(REDACT,Color.BLACK,2));
+      b.start(Arrays.asList(first,second,third),false);
+      Scan.apply(b,Collections.singletonMap(2,new Scan.Layer("HELLO",new ArrayList<>(Collections.singletonList(new Scan.Word("HELLO",50,35,80,20,0))),96)));
+      List<Reading.Hit> result=Reading.results(b,"  HeLLo ",new AtomicBoolean(),s->{});
+      assertEquals(2,result.size());assertEquals(2,result.get(0).count);assertEquals(2,result.get(1).page);
+      assertEquals(1,Reading.results(b,"hello world",new AtomicBoolean(),s->{}).size());
+      assertEquals("HELLO",Reading.plain(new Reading.Words(b,b.state.pages.get(2)).list));
+      assertTrue(Reading.results(b,"hello",new AtomicBoolean(true),s->{}).isEmpty());
+      String story="Read this 🎓 lesson in small pieces and keep each whole word.";
+      List<String> chunks=Reading.pieces(story,11);assertEquals(story,String.join("",chunks));
+      for(String s:chunks){assertTrue(s.length()<=11);assertFalse(Character.isHighSurrogate(s.charAt(s.length()-1)));}
+    }
+  }
+  @Test public void splitAndExport()throws Exception{
+    try(Book b=new Book(ctx,"pages.pdf")){
+      Leaf p=blank(),q=blank();
+      p.marks.add(MainActivity.sampleLine("First",30,80,24,Color.BLUE));q.marks.add(MainActivity.sampleLine("Second",30,80,24,Color.RED));
+      b.start(Arrays.asList(p,q),false);b.turn(0);
+      for(int k:new int[]{Output.SPLIT,Output.PNG,Output.JPG,Output.TXT}){
+        File result=Output.create(b,new int[]{1,0},k,new AtomicBoolean(),s->{});
+        if(k==Output.TXT){
+          String text=new String(java.nio.file.Files.readAllBytes(result.toPath()),"UTF-8");
+          assertEquals("Page 2\nSecond\n\nPage 1\nFirst",text);continue;
+        }
+        try(java.util.zip.ZipFile zip=new java.util.zip.ZipFile(result)){
+          assertEquals(2,zip.size());java.util.zip.ZipEntry entry=zip.entries().nextElement();assertTrue(entry.getName().startsWith("Page-0002."));
+          try(InputStream in=zip.getInputStream(entry)){
+            if(k==Output.SPLIT)try(PDDocument d=PDDocument.load(in)){assertEquals(1,d.getNumberOfPages());assertTrue(new com.tom_roush.pdfbox.text.PDFTextStripper().getText(d).contains("Second"));}
+            else{Bitmap bitmap=BitmapFactory.decodeStream(in);assertNotNull(bitmap);assertTrue(bitmap.getHeight()>bitmap.getWidth());bitmap.recycle();}
+          }
+        }
+      }
+      assertThrows(InterruptedIOException.class,()->Output.create(b,new int[]{0},Output.PNG,new AtomicBoolean(true),s->{}));
+      b.changedPage().marks.add(new Mark(REDACT,Color.BLACK,1));
+      assertThrows(IOException.class,()->Output.create(b,new int[]{1},Output.TXT,new AtomicBoolean(),s->{}));
+    }
+  }
+  @Test public void protectedExport()throws Exception{
+    try(Book b=new Book(ctx,"original.pdf")){
+      Leaf page=blank();page.marks.add(MainActivity.sampleLine("Final project",40,140,18,Color.BLACK));
+      b.start(Arrays.asList(page,blank()),false);
+      String password="test-only-12";
+      File secure=Output.protect(b,password);saveFixture(secure,"protected12.pdf");
+      assertThrows(com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException.class,()->b.load(secure,""));
+      try(PDDocument pdf=b.load(secure,password)){
+          assertTrue(pdf.isEncrypted());assertEquals(256,pdf.getEncryption().getLength());assertEquals(2,pdf.getNumberOfPages());
+          assertTrue(new com.tom_roush.pdfbox.text.PDFTextStripper().getText(pdf).contains("Final project"));
+      }
+      assertFalse(b.dirty());assertFalse(b.locked);
+    }
+  }
+  @Test public void compactAndLabel()throws Exception{
+    try(Book b=new Book(ctx,"numbering.pdf")){
+      b.start(Arrays.asList(blank(),blank(),blank()),false);b.turn(2);
+      Output.labels(b,range("odd",3),"Page {n} of {total}",false);
+      assertTrue(b.state.pages.get(1).marks.isEmpty());assertEquals(1,b.state.pages.get(2).marks.get(0).turn);
+      assertEquals("Page 3 of 3",b.state.pages.get(2).marks.get(0).text);
+      File f=b.export(b.state.pages);saveFixture(f,"numbered12.pdf");
+      assertTrue(b.text(b.readFile(f,null,"").get(0)).contains("Page 1 of 3"));
+      File small=PdfTools.imageCopy(b,b.state.pages,1050,.62f,new AtomicBoolean(),s->{});
+      try(PDDocument pdf=b.load(small,"")){
+          assertEquals(3,pdf.getNumberOfPages());assertTrue(new com.tom_roush.pdfbox.text.PDFTextStripper().getText(pdf).trim().isEmpty());
+          assertTrue(pdf.getPage(2).getMediaBox().getWidth()>pdf.getPage(2).getMediaBox().getHeight());
+      }
+      b.undo();for(Leaf p:b.state.pages)assertTrue(p.marks.isEmpty());b.undo();assertFalse(b.dirty());
+    }
+  }
+  @Test public void paperTemplatesAndCompactTools()throws Exception{
+    try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=controller.get();a.template(false,true);settle(a);
+      assertTrue(a.book.dirty());assertEquals(1,a.book.state.pages.size());
+      assertTrue(a.book.state.page().marks.isEmpty());assertNotNull(a.book.state.page().source);
+      a.template(true,false);settle(a);assertEquals(2,a.book.state.pages.size());
+      assertEquals(1,a.book.state.index);a.book.undo();assertEquals(1,a.book.state.pages.size());
+      a.reader();a.compact();snap(a,"slim",360,710);settle(a);
+      assertTrue(a.prefs.getBoolean("compact",false));assertEquals(View.GONE,((ViewGroup)a.toolButtons.get(SELECT)).getChildAt(2).getVisibility());
+      a.select(SELECT);assertEquals(SELECT,a.tool);a.select(HAND);a.compact();
+      assertEquals(View.VISIBLE,((ViewGroup)a.toolButtons.get(TEXT)).getChildAt(2).getVisibility());
+    }
+  }
+  @Test public void searchableTools()throws Exception{
+    try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=controller.get();a.sample();settle(a);a.workbench.tools();
+      AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+      View view=dialog.getWindow().getDecorView();EditText query=input(view);assertNotNull(query);
+      query.setText("password");ArrayList<View> rows=new ArrayList<>();
+      view.findViewsWithText(rows,"Export a copy",View.FIND_VIEWS_WITH_TEXT);
+      assertEquals(1,rows.size());View row=(View)rows.get(0).getParent().getParent();
+      assertEquals(View.VISIBLE,row.getVisibility());query.setText("no match");assertEquals(View.GONE,row.getVisibility());
+      query.setText("");assertEquals(View.VISIBLE,row.getVisibility());dialog.dismiss();
+    }
+  }
+  @Test public void skippedRelease()throws Exception{
+    try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=controller.get();
+      Updates.Release r=Updates.latest(new org.json.JSONArray().put(release("1.2.0")).put(release("1.2.1")).toString());
+      assertEquals("1.2.1",r.name);
+      a.updates.offer(r);AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+      assertNotNull(dialog);dialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick();settle(a);
+      assertEquals("1.2.1",a.prefs.getString("skipVersion",""));
+      a.updates.offer(r);assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
+      ShadowAlertDialog.getLatestAlertDialog().dismiss();
     }
   }
 }
