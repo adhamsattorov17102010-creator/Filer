@@ -2,11 +2,19 @@
 
 <img src="Folio/folio.svg" alt="Green F with a folded page corner on a black square" width="92" height="92">
 
-Filer is a Windows PDF reader and editor for local documents. Read two files side by side, annotate pages, fill forms, run offline OCR and rearrange pages. The desktop app uses Python, Qt for Python, MuPDF and a native Windows launcher.
+Filer is a free PDF reader and editor for [Android](Android/) and [Windows](#windows). Both apps work offline and have separate updates.
+
+## Android
+
+[Get Filer for Android](Android/#try-it) for Android 8 or newer. Install the signed APK over your previous version to keep your preferences. Starting with 1.1.0, you can check for new versions from **Home → ⋮ → Updates**. Android releases use the `android-v` tag prefix and appear under pre-releases so the Windows updater can keep using the latest release.
+
+## Windows
+
+Filer for Windows works with local documents. Read two files side by side, annotate pages, fill forms, run offline OCR and rearrange pages. The desktop app uses Python, Qt for Python, MuPDF and a native Windows launcher.
 
 The [user guide](Folio/README.txt) covers tools, supported formats and limitations. The source directory and several Windows profile identifiers retain the earlier name Folio so upgrades can find existing settings and recovery data.
 
-## Updates
+### Updates
 
 [Download the latest Windows installer](https://github.com/adhamsattorov17102010-creator/Filer/releases/latest) for Windows 10 or 11 x64. Choose the file named `FilerSetup-<version>.exe`. Setup can upgrade the standard Folio installation in place. The first Filer package has no Windows publisher signature.
 
@@ -18,7 +26,7 @@ Each enabled build contains its public update key and GitHub repository. The upd
 
 A development build with no public update key makes no automatic requests. The app has no GitHub access token and sends no document data during update checks.
 
-## Development
+### Development
 
 Use CPython 3.12 in an isolated environment. Run commands from the repository root. Install the Python dependencies and run the updater tests with the following commands.
 
