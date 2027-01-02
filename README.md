@@ -4,6 +4,17 @@
 
 Filer is a free PDF reader and editor for [Android](Android/) and [Windows](#windows). Both apps work offline and have separate updates.
 
+## Touch and motion
+
+[Android 1.5.0](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/android-v1.5.0) and [Windows 6.3.0](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/v6.3.0) add feedback as soon as you press a button or card. Pull a list beyond an edge and release it to see the content settle. Catch a moving list, hold it to stop, or flick in either direction. The Hand tool supports momentum in a zoomed document. Ink, selections, redactions and annotations stay where you put them.
+
+| Platform | How to reduce motion |
+| --- | --- |
+| Android | Open **Home → ⋮ → Reduce motion**. |
+| Windows | Choose **Appearance and settings → Reduce motion → Save settings**. |
+
+Filer follows each system’s animation preference. Enabling the extra setting in Filer keeps the color feedback and direct dragging, with no added press scaling, edge stretch or momentum. Native scrollbars, trackpad gestures and system dialogs can behave differently.
+
 ## Android
 
 [Get Filer for Android](Android/#try-it) for Android 8 or newer. Install the signed APK over your previous version to keep your preferences. Starting with 1.1.0, you can check for new versions from **Home → ⋮ → Updates**. Android releases use the `android-v` tag prefix and appear under pre-releases so the Windows updater can keep using the latest release.
@@ -16,9 +27,9 @@ The [user guide](Folio/README.txt) covers tools, supported formats and limitatio
 
 ### Updates
 
-[Windows 6.2.1 manual upgrade](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/v6.2.1) for Windows 10 or 11 x64. Save your work and close Filer. Run the installer over the standard installation to keep your settings. Windows may display an unknown-publisher warning because this build has no Authenticode signature.
+[Windows 6.3.0 manual upgrade](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/v6.3.0) for Windows 10 or 11 x64. Save your work and close Filer. Run the installer over the standard installation to keep your settings. Windows may display an unknown-publisher warning because this build has no Authenticode signature.
 
-The maintenance release fixes gaps in multi-range and reverse printing, protects extraction destinations against concurrent changes and preserves jumps between selected pages. The signed in-app feed still points to [Windows 6.2.0](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/v6.2.0). The public verification key is unchanged. GitHub lists manual Windows upgrades and Android updates under pre-releases to keep the signed feed separate.
+The 6.2.1 maintenance release fixed gaps in multi-range and reverse printing, protected extraction destinations against concurrent changes and preserved jumps between selected pages. The signed in-app feed still points to [Windows 6.2.0](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/v6.2.0). The public verification key is unchanged. GitHub lists manual Windows upgrades and Android updates under pre-releases to keep the signed feed separate.
 
 For releases on the signed feed, choose the file named `FilerSetup-<version>.exe`. Setup can upgrade the standard Folio installation in place. The first Filer package has no Windows publisher signature.
 
@@ -38,6 +49,7 @@ Use CPython 3.12 in an isolated environment. Run commands from the repository ro
 python -m pip install -r requirements.txt
 python -B test_updates.py
 python -B test_maintenance.py
+python -B test_motion.py
 ```
 
 The tests use simulated network responses, temporary settings and ephemeral keys. They never run an installer. The Windows shell, physical scanning, OS prompts and installation still need testing on Windows.
@@ -65,7 +77,7 @@ Install NSIS 3 and the ziglang 0.14.1 Python package to compile the Windows comp
 python -B Folio/source/installer.py --unsigned-test --output ../FilerTestSetup.exe
 ```
 
-To reproduce the manual Windows package from the restored inputs, run `python -B build_manual.py ../FilerSetup-6.2.1.exe` from the repository root. This keeps the public verification key and creates no signed update manifest. The package requires a manual install.
+To reproduce the manual Windows package from the restored inputs, run `python -B build_manual.py ../FilerSetup-6.3.0.exe` from the repository root. This keeps the public verification key and creates no signed update manifest. The package requires a manual install.
 
 ## Maintainer release process
 

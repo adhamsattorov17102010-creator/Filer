@@ -57,3 +57,16 @@
 !/tools/restore_windows.py
 !/tools/windows-inputs.sha256
 !/Folio/Guide.pdf
+
+# Application sources and regression suites
+!/build_manual.py
+!/test_maintenance.py
+!/test_motion.py
+!/Android/
+/Android/*
+!/Android/*.java
+!/Android/*.md
+!/Android/*.xml
+!/Android/*.sh
+!/Android/checks.lock
+!/Android/NOTICE.txt
