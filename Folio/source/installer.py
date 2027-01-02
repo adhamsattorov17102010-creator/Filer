@@ -147,6 +147,8 @@ def native_files(app):
 def set_channel(app, channel):
     # Private signing material is never supplied to staging.
     import json
+    import updatefeed
+    source_version = updatefeed.SOURCE_VERSION
     release = channel.installed
     (app / "update-channel.json").write_text(json.dumps(vars(channel)), encoding="ascii")
     for filename in ("source/launcher.rc", "source/setup.nsi", "README.txt"):
@@ -154,7 +156,8 @@ def set_channel(app, channel):
         value = p.read_bytes().decode("utf-8")
         value = re.sub(r"(?m)((?:FILE|PRODUCT)VERSION )\d+,\d+,\d+,0",
                        lambda m: m[1] + release.replace(".", ",") + ",0", value)
-        value = re.sub(r"(?<![.\d])6\.2\.0(?!\d)", release, value)
+        template = re.escape(source_version)
+        value = re.sub(r"(?<![.\d])" + template + r"(?!\d)", release, value)
         p.write_bytes(value.encode("utf-8"))
 
 
