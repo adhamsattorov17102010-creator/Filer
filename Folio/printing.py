@@ -5,6 +5,22 @@ from PySide6.QtCore import QSizeF, Qt, QRectF
 import desktop as D, folio as F
 
 
+def page_sequence(printer, selected):
+    """Qt fromPage/toPage only give the outer limits of a disjoint range."""
+    total = len(selected)
+    ranges = printer.pageRanges().toRangeList()
+    if ranges:
+        bounds = [(r.from_, r.to) for r in ranges]
+    else:
+        bounds = [(printer.fromPage() or 1, printer.toPage() or total)]
+    indices = [selected[i - 1] for start, end in bounds
+               for i in range(max(1, start), min(total, end) + 1)]
+    F.require(indices, "No pages match the print selection.")
+    if printer.pageOrder() == QPrinter.LastPageFirst:
+        indices.reverse()
+    return indices
+
+
 def send(parent, w, doc, preferred=None, booklet=False):
     import governance
 
@@ -55,17 +71,13 @@ def send(parent, w, doc, preferred=None, booklet=False):
         ("paper", p.pageLayout().pageSize().name()),
     ):
         w.settings.setValue(key + k, v)
+    seq = page_sequence(p, range(len(doc)))
     painter = QPainter()
     F.require(painter.begin(p), "Printing could not start.")
     try:
-        seq = list(
-            range(max(1, p.fromPage()) - 1, min(len(doc), p.toPage() or len(doc)))
-        )
-        if p.pageOrder() == QPrinter.LastPageFirst:
-            seq.reverse()
         for n, i in enumerate(seq):
             if n:
-                p.newPage()
+                F.require(p.newPage(), "The printer stopped before all pages were printed.")
             page = doc[i]
             im = D.image(page, min(4, 5400 / max(page.rect.width, page.rect.height)))
             out = painter.viewport()

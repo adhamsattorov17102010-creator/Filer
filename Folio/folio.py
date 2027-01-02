@@ -683,10 +683,9 @@ def export(d, a):
                 z.writestr(f"Page-{j + 1:04}.{ext}", data)
         return buf.getvalue()
     if kind == "extract":
-        q = f.open()
-        for j in ids:
-            q.insert_pdf(d, from_page=j, to_page=j)
-        return q.tobytes(garbage=4, deflate=True)
+        # Use the organizer's mapping, including jumps between disjoint runs.
+        from pagework import assemble
+        return assemble([d], [(0, j, 0) for j in ids])
     if kind == "small":
         q = f.open()
         for p in d:

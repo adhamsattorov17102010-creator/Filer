@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-SOURCE_VERSION = "6.2.0"
+SOURCE_VERSION = "6.2.1"
 CHANNEL = Path(__file__).with_name("update-channel.json")
 MANIFEST = "Filer-update.json"
 PRODUCT = "Filer.Desktop.Windows.x64/v1"

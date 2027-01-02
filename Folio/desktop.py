@@ -5535,6 +5535,10 @@ class Window(QMainWindow):
             if not sel:
                 return False
             path = Path(sel if sel.lower().endswith("." + ext) else sel + "." + ext)
+            if path != Path(sel) and path.exists() and not confirm(
+                "Replace existing file?", f"{path.name} already exists. Replace this file?"
+            ):
+                return False
             if path == source and (
                 k not in ("save", "protect") or source.suffix.lower() != ".pdf"
             ):
@@ -5624,15 +5628,15 @@ class Window(QMainWindow):
         if not dlg.exec():
             return
         if not policy.permit(self,"print",printer=printer.printerName(),destination=printer.outputFileName() or None):return
+        from printing import page_sequence
+        sequence = page_sequence(printer, selected)
         q = QPainter()
         F.require(q.begin(printer), "Printing could not start.")
         try:
-            start = max(1, printer.fromPage())
-            last = min(len(selected), printer.toPage() or len(selected))
-            for n in range(start, last + 1):
-                if n > start:
-                    printer.newPage()
-                p = self.doc[selected[n - 1]]
+            for n, index in enumerate(sequence):
+                if n:
+                    F.require(printer.newPage(), "The printer stopped before all pages were printed.")
+                p = self.doc[index]
                 im = image(p, min(3, 4200 / max(p.rect.width, p.rect.height)))
                 r = q.viewport()
                 z = im.size().scaled(r.size(), Qt.KeepAspectRatio)

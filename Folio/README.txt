@@ -1,5 +1,8 @@
-FILER   /   WINDOWS DESKTOP   6.2.0
+FILER   /   WINDOWS DESKTOP   6.2.1
 ============================
+Maintenance release. Save your work and exit Filer before running setup.
+This version is a manual upgrade. The existing update key is unchanged.
+
 Run the Filer installer on Windows 10 or 11 x64. Standard setup adds Filer
 to Start and installs the app for your Windows account in
 %LOCALAPPDATA%\Programs\Filer. Run Filer from Start after installation.

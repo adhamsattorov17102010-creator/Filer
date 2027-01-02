@@ -32,6 +32,7 @@ from PySide6.QtGui import (
     QKeySequence,
 )
 import folio as F
+import saveguard
 from folio import f
 from ranges import compact, PageRange
 import desktop as D
@@ -876,8 +877,11 @@ class Organizer(QDialog):
         if not path:
             return
         dest = Path(path if path.lower().endswith(".pdf") else path + ".pdf")
-        if any(v.get("path") == dest for v in self.w.all_documents()):
+        if any(saveguard.same(v.get("path"), dest) for v in self.w.all_documents()):
             self.status_text("Select a new file. This PDF is already open.", True)
+            return
+        if dest != Path(path) and dest.exists():
+            self.status_text("This PDF already exists. Choose the full filename to replace it.", True)
             return
         self.run("extract", seq, dest)
 
@@ -982,6 +986,9 @@ class Organizer(QDialog):
                 import governance
 
                 governance.check("export", destination=dest)
+            if kind == "extract":
+                saveguard.validate(dest)
+                self.expected = saveguard.current(dest)
             used = {k for k, i, r in entries}
             if kind == "apply":
                 used.add(0)
@@ -1105,7 +1112,10 @@ class Organizer(QDialog):
             elif self.kind_running == "extract":
                 with f.open(stream=bytes(self.output)) as doc:
                     F.require(len(doc) == len(self.sel), "Incomplete result")
-                D.save_file(self.destination, bytes(self.output))
+                F.require(not any(saveguard.same(v.get("path"), self.destination)
+                                  for v in self.w.all_documents()),
+                          "This PDF is open. Choose a new file for the extracted pages.")
+                D.save_file(self.destination, bytes(self.output), expected=self.expected)
                 self.w.remember(self.destination)
                 self.status_text(f"Saved {self.destination.name}")
             else:
