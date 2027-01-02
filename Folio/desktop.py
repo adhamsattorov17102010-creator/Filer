@@ -11,6 +11,7 @@ from PySide6.QtPrintSupport import QPrinter, QPrintDialog
 import folio as F
 import governance as policy
 import saveguard
+import motion
 from jobs import JobStrip
 import sessions
 import studio as S,reading as R,lifeline as Lf
@@ -512,6 +513,16 @@ class QuickBar(QWidget):
 
 
 class BarHandle(QWidget):
+    motion_grip = "palette"
+
+    def motion_by(self, delta):
+        if self.palettebar.mode == "Floating":
+            self.palettebar.move_to(self.palettebar.pos() + delta)
+
+    def motion_done(self):
+        if self.palettebar.mode == "Floating":
+            self.palettebar.save_position()
+
     def __init__(self, palette):
         super().__init__(palette)
         self.palettebar = palette
@@ -752,6 +763,17 @@ class ToolbarGrip(QWidget):
 
 
 class Handle(QSplitterHandle):
+    motion_grip = "divider"
+
+    def motion_by(self, delta):
+        if self.orientation() == Qt.Horizontal:
+            self.moveSplitter(self.x() + delta.x())
+        else:
+            self.moveSplitter(self.y() + delta.y())
+
+    def motion_done(self):
+        pass
+
     def paintEvent(self, e):
         q = QPainter(self)
         q.fillRect(self.rect(), QColor(tint if self.underMouse() else bg))
@@ -1161,6 +1183,7 @@ class LiveText(QPlainTextEdit):
 
 
 class View(QAbstractScrollArea):
+    motion_role = "document"
     def __init__(self, win, ref=False):
         super().__init__()
         self.win = win
@@ -1276,6 +1299,7 @@ class View(QAbstractScrollArea):
         self.inline.hide()
 
     def bind(self, v):
+        self.win.motion.stop_pan(self)
         if hasattr(self,"tiles"):
             self.tiles.stop()
         self.visible_keys.clear()
@@ -2072,6 +2096,7 @@ class Window(QMainWindow):
         self.dual = False
         self.linking = False
         self.settings = W.settings()
+        self.motion = motion.install(self.settings.value("reduceMotion", "no") == "yes")
         W.init(self)
         S.init(self)
         self.theme = self.settings.value("theme", "Pearl")
@@ -3127,6 +3152,12 @@ class Window(QMainWindow):
             check.setChecked(getattr(self, key))
             check.toggled.connect(partial(toggle, key))
             l.addWidget(check)
+        original_motion = self.motion.preferred
+        reduced = QCheckBox(L("Reduce motion"))
+        reduced.setChecked(original_motion)
+        reduced.setToolTip(L("Keep press feedback without bounce or momentum. Windows settings also apply."))
+        reduced.toggled.connect(self.motion.preference)
+        l.addWidget(reduced)
         hist = QCheckBox(L("Remember recent file paths"))
         hist.setChecked(self.settings.value("history", "yes") == "yes")
         l.addWidget(hist)
@@ -3174,6 +3205,7 @@ class Window(QMainWindow):
                 self.lw,
                 self.rw,
             ) = before
+            self.motion.preference(original_motion)
             refresh()
         else:
             for k, val in [
@@ -3182,6 +3214,7 @@ class Window(QMainWindow):
                 ("accent", self.custom),
                 ("history", "yes" if hist.isChecked() else "no"),
                 ("restoreTabs", "yes" if restore.isChecked() else "no"),
+                ("reduceMotion", "yes" if reduced.isChecked() else "no"),
                 ("pin", "yes" if self.pinned else "no"),
                 ("zoom", zoom.currentData()),
             ]:
@@ -4744,6 +4777,7 @@ class Window(QMainWindow):
         )
 
     def settool(self, k):
+        self.motion.stop_pan()
         self.committyping()
         self.left.inline.hide()
         self.right.inline.hide()

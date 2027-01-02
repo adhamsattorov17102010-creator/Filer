@@ -39,6 +39,7 @@ import desktop as D
 
 
 class Grid(QAbstractScrollArea):
+    motion_role = "organizer"
     def __init__(self, owner):
         super().__init__()
         self.owner = owner

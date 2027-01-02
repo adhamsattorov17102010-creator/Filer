@@ -1,7 +1,16 @@
-FILER   /   WINDOWS DESKTOP   6.2.1
+FILER   /   WINDOWS DESKTOP   6.3.0
 ============================
-Maintenance release. Save your work and exit Filer before running setup.
+Touch update. Save your work and exit Filer before running setup.
 This version is a manual upgrade. The existing update key is unchanged.
+
+Buttons and cards respond as you press. Pull a list past an edge to
+stretch it, then release to let it settle. Grab moving content to steer
+it or hold to stop it. In a PDF, drag with the Hand tool or the middle
+mouse button. Drawing and editing stop at the release point.
+
+Open Appearance and settings, select Reduce motion and save to keep
+color feedback without spring motion or coasting. Filer also respects
+the Windows animation setting.
 
 Run the Filer installer on Windows 10 or 11 x64. Standard setup adds Filer
 to Start and installs the app for your Windows account in

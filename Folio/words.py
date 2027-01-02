@@ -525,3 +525,8 @@ The download was interrupted.|Yuklash uzilib qoldi.|Загрузка прерв�
 No published update was found at this repository.|Bu repozitoriyda yangilanish topilmadi.|В этом репозитории пока нет опубликованных обновлений.
 Free up disk space before downloading the update.|Yangilanishdan oldin diskda joy bo‘shating.|Освободите место на диске перед загрузкой обновления.
 """
+
+lexicon += """
+Reduce motion|Harakatni kamaytirish|Уменьшить движение
+Keep press feedback without bounce or momentum. Windows settings also apply.|Bosish belgisi qoladi, tebranish va inersiya o‘chadi. Windows sozlamalari ham amal qiladi.|Отклик на нажатия сохранится без пружинных эффектов и инерции. Также учитываются настройки Windows.
+"""
