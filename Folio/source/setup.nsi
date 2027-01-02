@@ -38,10 +38,10 @@ AllowSkipFiles off
 BrandingText "Filer"
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
-VIProductVersion "6.2.1.0"
+VIProductVersion "6.3.0.0"
 VIAddVersionKey "ProductName" "Filer"
 VIAddVersionKey "FileDescription" "Filer Setup"
-VIAddVersionKey "FileVersion" "6.2.1.0"
+VIAddVersionKey "FileVersion" "6.3.0.0"
 VIAddVersionKey "LegalCopyright" "Folio contributors. AGPL-3.0-or-later"
 !define MUI_ICON "Folio\folio.ico"
 !define MUI_UNICON "Folio\folio.ico"
@@ -123,7 +123,7 @@ Function SkipForUpdate
 FunctionEnd
 Function ModePage
  Call SkipForUpdate
- !insertmacro MUI_HEADER_TEXT "Choose your workspace" "Filer 6.2.1   /   Windows x64   /   ${FOLIO_SIZE_MB} MB of program files"
+ !insertmacro MUI_HEADER_TEXT "Choose your workspace" "Filer 6.3.0   /   Windows x64   /   ${FOLIO_SIZE_MB} MB of program files"
  nsDialogs::Create 1018
  Pop $0
  ${If} $0 == error
@@ -272,7 +272,7 @@ Section "Filer" Main
  ${If} $Portable == 1
   ClearErrors
   FileOpen $0 "$INSTDIR\portable.flag" w
-  FileWrite $0 "Filer Portable 6.2.1"
+  FileWrite $0 "Filer Portable 6.3.0"
   FileClose $0
   IfErrors portable_error
   System::Call 'kernel32::CopyFileW(w "$EXEPATH",w "$INSTDIR\InstallFiler.exe",i 1)i.r0'
@@ -319,7 +319,7 @@ Section "Filer" Main
    Delete "$SMPROGRAMS\Folio.lnk"
  ${EndIf}
  WriteRegStr HKCU "${UNKEY}" "DisplayName" "Filer"
- WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "6.2.1"
+ WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "6.3.0"
  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\Filer.exe,0"
  WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

@@ -26,7 +26,7 @@ NATIVE = ("Filer.exe", "FilerPreview.dll", "FilerScan.exe")
 LEGACY = ("Folio.exe", "FolioPreview.dll", "FolioScan.exe")
 RENAMED = {"Folio._pth": "Filer._pth", "FolioCLI.cmd": "FilerCLI.cmd"}
 STARTUP = """
-    desktop sessions folio governance saveguard lifeline studio workspace reading
+    desktop motion sessions folio governance saveguard lifeline studio workspace reading
     author services formats tasks editing jobs vocabulary words formsplus scanplus
     manuscript flows assemble teamrecord inspectpdf review press connected feedback
     pagework
