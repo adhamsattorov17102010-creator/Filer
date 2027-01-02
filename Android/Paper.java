@@ -23,7 +23,7 @@ final class Paper extends View {
     final Path trace=new Path();
     float zoom=1,panX,panY,factor=1;
     float sx,sy,px,py,focusX,focusY;
-    boolean multi,active,dragged,moved;
+    boolean multi,active,dragged,moved,catchPan;
     Leaf leaf;Bitmap base;
     Mark preview;
     float[] points=new float[128];int count,picked=-1;
@@ -36,7 +36,7 @@ final class Paper extends View {
         shadow.setColor(Color.WHITE);shadow.setShadowLayer(6*density,0,2*density,0x33000000);
         gestures=new GestureDetector(a,new GestureDetector.SimpleOnGestureListener(){
             public boolean onDown(MotionEvent e){return true;}
-            public boolean onSingleTapConfirmed(MotionEvent e){if(host.tool==HAND&&!multi&&isAttachedToWindow()&&!host.busy){if(pane!=null)pane.full();else {
+            public boolean onSingleTapConfirmed(MotionEvent e){if(host.tool==HAND&&!multi&&!catchPan&&isAttachedToWindow()&&!host.busy){if(pane!=null)pane.full();else {
                 int i=find(e.getX(),e.getY());
                 if(i>=0&&leaf.marks.get(i).type==NOTE&&!leaf.redacted())host.review.edit(i);
                 else if(!host.review.tap(Paper.this,e.getX(),e.getY(),true))host.toggleFocus();
@@ -47,7 +47,7 @@ final class Paper extends View {
                     host.reading.select(new RectF(q[0],q[1],q[0],q[1]));
                 }
             }
-            public boolean onDoubleTap(MotionEvent e){setZoom(zoom>1.05f?1:2.25f,e.getX(),e.getY());return true;}
+            public boolean onDoubleTap(MotionEvent e){glide.zoomTo(zoom>1.05f?1:2.25f,e.getX(),e.getY());return true;}
         });
         pinch=new ScaleGestureDetector(a,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             public boolean onScaleBegin(ScaleGestureDetector d){focusX=d.getFocusX();focusY=d.getFocusY();return true;}
@@ -59,6 +59,62 @@ final class Paper extends View {
         });
         pinch.setQuickScaleEnabled(false);
     }
+    // Fling the viewport only. PDF marks, ink and form fields always use exact coordinates.
+    final Glide glide=new Glide();
+    final class Glide extends Touch.Frame {
+        float vx,vy,grabX,grabY,anchorX,anchorY,goal;
+        long grabbed=-1000;
+        VelocityTracker tracker;
+        Touch.Spring magnification;
+        void halt(){
+            stop();vx=vy=grabX=grabY=0;magnification=null;
+            if(tracker!=null){tracker.recycle();tracker=null;}
+        }
+        void down(MotionEvent e){
+            float dx=vx,dy=vy;boolean coast=scheduled&&magnification==null;
+            halt();grabbed=e.getEventTime();grabX=dx;grabY=dy;
+            tracker=VelocityTracker.obtain();tracker.addMovement(e);
+            catchPan=coast;
+        }
+        void zoomTo(float z,float x,float y){
+            if(host.touch.reduced()){halt();setZoom(z,x,y);return;}
+            anchorX=x;anchorY=y;goal=z;vx=vy=0;
+            if(magnification==null)magnification=new Touch.Spring(zoom);
+            start();
+        }
+        void up(MotionEvent e){
+            if(tracker==null)return;
+            tracker.computeCurrentVelocity(1000,host.touch.maxSpeed);
+            long elapsed=e.getEventTime()-grabbed;
+            vx=Touch.handoff(tracker.getXVelocity(),grabX,elapsed);
+            vy=Touch.handoff(tracker.getYVelocity(),grabY,elapsed);
+            tracker.recycle();tracker=null;
+            if(magnification!=null||zoom<=1.01f||host.touch.reduced()||
+                    Math.hypot(vx,vy)<density*58||(!catchPan&&Math.hypot(e.getX()-sx,e.getY()-sy)<host.touch.slop)){
+                vx=vy=0;return;
+            }
+            start();
+        }
+        boolean step(float dt){
+            if(!isAttachedToWindow()||host.busy||!host.alive||host.tool!=HAND||leaf==null){halt();return false;}
+            if(host.touch.reduced()){
+                if(magnification!=null)setZoom(goal,anchorX,anchorY);
+                halt();return false;
+            }
+            if(magnification!=null){
+                boolean more=magnification.step(goal,23,dt,.001f);
+                setZoom(magnification.x,anchorX,anchorY);
+                if(!more)magnification=null;
+                return more;
+            }
+            float damp=(float)Math.exp(-5.1f*dt);
+            float u=panX+vx*(1-damp)/5.1f,v=panY+vy*(1-damp)/5.1f;
+            panX=u;panY=v;updateMatrix();invalidate();
+            vx=panX==u?vx*damp:0;vy=panY==v?vy*damp:0;
+            if(Math.hypot(vx,vy)>density*9)return true;
+            vx=vy=0;return false;
+        }
+    }
     void setZoom(float z,float x,float y){
         z=Math.max(1,Math.min(6,z));float k=z/zoom;
         panX=(x-getWidth()/2f)*(1-k)+panX*k;panY=(y-getHeight()/2f)*(1-k)+panY*k;zoom=z;
@@ -66,7 +122,7 @@ final class Paper extends View {
     }
     void show(Leaf p,boolean reset){
         if(reset||leaf==null||p.source!=leaf.source||p.number!=leaf.number||p.turn!=leaf.turn){
-            ticket++;zoom=1;panX=panY=0;base=null;
+            glide.halt();ticket++;zoom=1;panX=panY=0;base=null;
         }
         if(p!=leaf){selected=null;words=null;selection=null;}
         leaf=p;preview=null;picked=-1;active=false;updateMatrix();invalidate();
@@ -89,7 +145,7 @@ final class Paper extends View {
         });
     }
     protected void onAttachedToWindow(){super.onAttachedToWindow();post(refresh);}
-    protected void onDetachedFromWindow(){super.onDetachedFromWindow();ticket++;removeCallbacks(refresh);}
+    protected void onDetachedFromWindow(){glide.halt();super.onDetachedFromWindow();ticket++;removeCallbacks(refresh);}
     protected void onSizeChanged(int w,int h,int oldW,int oldH){updateMatrix();removeCallbacks(refresh);postDelayed(refresh,pane!=null&&oldW>0&&base!=null?180:0);}
     void updateMatrix(){
         if(leaf==null)return;
@@ -166,14 +222,24 @@ final class Paper extends View {
         if(leaf==null||host.busy)return true;
         int op=e.getActionMasked(),tool=host.tool;
         float x=e.getX(),y=e.getY();
-        if(op==MotionEvent.ACTION_DOWN){multi=false;dragged=false;sx=px=x;sy=py=y;cancel();}
+        if(op==MotionEvent.ACTION_DOWN){
+            multi=false;dragged=false;sx=px=x;sy=py=y;cancel();
+            if(tool==HAND)glide.down(e);else glide.halt();
+        }else if(glide.tracker!=null)glide.tracker.addMovement(e);
+        if(e.getPointerCount()>1||op==MotionEvent.ACTION_CANCEL)glide.halt();
         if(e.getPointerCount()>1){multi=true;cancel();}
         pinch.onTouchEvent(e);
         if(tool==HAND)gestures.onTouchEvent(e);
-        if(multi)return true;
+        if(multi){glide.halt();return true;}
         if(op==MotionEvent.ACTION_CANCEL){cancel();return true;}
         if(tool==HAND){
-            if(op==MotionEvent.ACTION_MOVE&&zoom>1.01f){panX+=x-px;panY+=y-py;updateMatrix();invalidate();}
+            if(op==MotionEvent.ACTION_MOVE&&zoom>1.01f){
+                if(glide.magnification!=null&&Math.hypot(x-sx,y-sy)>host.touch.slop){
+                    glide.magnification=null;glide.stop();
+                }
+                if(glide.magnification==null){panX+=x-px;panY+=y-py;updateMatrix();invalidate();}
+            }
+            if(op==MotionEvent.ACTION_UP)glide.up(e);
             if(op==MotionEvent.ACTION_UP&&zoom<=1.01f){
                 float dx=x-sx,dy=y-sy;
                 if(Math.max(Math.abs(dx),Math.abs(dy))>54*density){int delta=(Math.abs(dx)>Math.abs(dy)?dx:dy)<0?1:-1;if(pane!=null)pane.step(delta);else host.step(delta);}

@@ -1054,4 +1054,138 @@ public class Check {
       assertSame(b,a.book);assertTrue(b.dirty());assertNotNull(b.saved);assertNotSame(b.state,b.saved);
     }
   }
+  static void finger(Window win,int op,long time,float x,float y){
+    MotionEvent e=MotionEvent.obtain(1000,time,op,x,y,0);
+    try{win.getCallback().dispatchTouchEvent(e);}finally{e.recycle();}
+  }
+  static void prepare(MainActivity a){
+    View v=a.getWindow().getDecorView();
+    v.measure(View.MeasureSpec.makeMeasureSpec(390,1073741824),View.MeasureSpec.makeMeasureSpec(660,1073741824));
+    v.layout(0,0,390,660);
+  }
+  @Test public void springRetargetsWithoutReset(){
+    Touch.Spring s=new Touch.Spring(0);
+    assertTrue(s.step(1,36,.026f,.001f));float pos=s.x,v=s.v;
+    assertTrue(pos>0&&v>0);s.step(0,36,0,.001f);
+    assertEquals(pos,s.x,0);assertEquals(v,s.v,0);
+    for(int n=0;n<120;n++)s.step(0,36,1f/90,.001f);
+    assertEquals(0,s.x,0);assertEquals(0,s.v,0);
+  }
+  @Test public void springRefreshRatesAndBounce(){
+    for(int hz:new int[]{30,60,90,120,144}){
+      Touch.Spring s=new Touch.Spring(0);float peak=0;
+      for(int i=0;i<hz;i++){s.step(1,35,1f/hz,.0001f);peak=Math.max(peak,s.x);}
+      assertTrue(peak>1&&peak<1.02f);assertEquals(1,s.x,0);
+    }
+    assertEquals(1200,Touch.handoff(220,1200,0),.1);
+    assertEquals(-350,Touch.handoff(-350,1200,8),.1);
+    assertEquals(0,Touch.handoff(0,1200,180),.1);
+  }
+  @Test public void pressThenDragCancelsTap()throws Exception{
+    try(ActivityController<MainActivity> h=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=h.get();a.root.removeAllViews();a.touch.preferLess=false;
+      android.widget.ScrollView sc=new android.widget.ScrollView(a);
+      android.widget.LinearLayout body=a.col();sc.addView(body);a.root.addView(sc);
+      int[] clicks={0};
+      View tile=a.pill("Card",a.tint,a.green,()->clicks[0]++);body.addView(tile,a.lp(-1,160));a.gap(body,1300);
+      prepare(a);Window win=a.getWindow();int[] p={0,0};tile.getLocationInWindow(p);
+      finger(win,0,1000,90,p[1]+100);
+      assertSame(tile,a.touch.pressed.view);
+      assertTrue(tile.getScaleX()<1);finger(win,2,1030,90,p[1]+25);
+      assertTrue(sc.getScrollY()>0);assertNull(a.touch.pressed);
+      finger(win,1,1040,90,p[1]+12);assertEquals(0,clicks[0]);
+      a.touch.clear();assertEquals(1,tile.getScaleX(),0);
+      sc.scrollTo(0,0);finger(win,0,1200,90,p[1]+70);finger(win,1,1210,90,p[1]+70);
+      Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(1,clicks[0]);
+    }
+  }
+  @Test public void listCoastGrabReverseAndSettle()throws Exception{
+    try(ActivityController<MainActivity> h=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=h.get();a.touch.preferLess=false;a.root.removeAllViews();
+      android.widget.ScrollView sc=new android.widget.ScrollView(a);
+      View page=new View(a);page.setMinimumHeight(3000);sc.addView(page,new android.widget.ScrollView.LayoutParams(-1,3000));
+      a.root.addView(sc);prepare(a);
+      Touch.Rail r=a.touch.rail=a.touch.new Rail(sc);
+      r.drag(-120);assertTrue(sc.getScaleY()>1&&sc.getScaleY()<=1.116f);
+      r.release(-300,1300);assertTrue(r.scheduled);r.grab(1310);
+      float edge=r.edge.x;assertFalse(r.scheduled);assertTrue(edge<0);
+      r.drag(140);assertEquals(0,r.edge.x,.001);assertTrue(sc.getScrollY()>0);
+      r.release(1800,1370);r.step(.016f);int y=sc.getScrollY();
+      r.grab(1390);assertFalse(r.scheduled);assertEquals(y,sc.getScrollY());
+      r.release(0,1410);assertTrue(r.speed>1000);r.step(.016f);assertTrue(sc.getScrollY()>y);
+      r.grab(1430);r.release(-500,1440);assertTrue(r.speed<0);
+      sc.scrollTo(0,3000);r.grab(1460);r.drag(400);
+      assertTrue(r.edge.x>0);assertTrue(sc.getScaleY()>1);r.release(0,1600);
+      for(int i=0;i<100&&r.scheduled;i++)r.step(1f/60);
+      assertEquals(1,sc.getScaleY(),0);assertNull(sc.getClipBounds());assertNull(a.touch.rail);
+    }
+  }
+  @Test public void reducedMotionKeepsPressAndDirectDrag()throws Exception{
+    try(ActivityController<MainActivity> h=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=h.get();a.touch.preferLess=true;prepare(a);
+      android.widget.ScrollView sc=(android.widget.ScrollView)a.root.getChildAt(0);
+      View card=((ViewGroup)sc.getChildAt(0)).getChildAt(2);
+      a.touch.press(card);assertNotNull(a.touch.pressed);assertFalse(a.touch.pressed.scheduled);
+      assertEquals(1,card.getScaleX(),0);assertTrue(a.touch.pressed.wash.getAlpha()>0);
+      a.touch.lift();assertTrue(a.touch.presses.isEmpty());
+      Touch.Rail r=a.touch.rail=a.touch.new Rail(sc);r.drag(-150);r.release(3000,1600);
+      assertEquals(1,sc.getScaleY(),0);assertFalse(r.scheduled);assertNull(a.touch.rail);
+      a.touch.preferLess=false;r=a.touch.rail=a.touch.new Rail(sc);r.drag(-150);r.release(0,1600);
+      a.touch.preferLess=true;r.step(.01f);assertEquals(1,sc.getScaleY(),0);assertNull(a.touch.rail);
+    }
+  }
+  @Test public void paperPanIsInterruptibleAndInkDoesNotCoast()throws Exception{
+    try(ActivityController<MainActivity> h=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=h.get();a.sample();settle(a);snap(a,"touch-view",390,700);
+      Paper v=a.paper;v.setZoom(3,195,350);v.panX=v.panY=0;v.updateMatrix();
+      v.glide.vy=1500;v.glide.start();v.glide.step(.016f);assertTrue(v.panY>0);
+      v.onTouchEvent(MotionEvent.obtain(1000,1000,0,140,120,0));
+      assertFalse(v.glide.scheduled);
+      v.onTouchEvent(MotionEvent.obtain(1000,1010,1,140,120,0));assertTrue(v.glide.scheduled);
+      a.select(PEN);assertFalse(v.glide.scheduled);
+      a.touch.preferLess=true;v.glide.zoomTo(1,170,240);assertEquals(1,v.zoom,0);assertFalse(v.glide.scheduled);
+    }
+  }
+
+  @Test public void slowPullStretchesHomeWithoutLaunchingCard()throws Exception{
+    try(ActivityController<MainActivity> h=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=h.get();a.touch.preferLess=false;prepare(a);
+      Window w=a.getWindow();View list=a.root.getChildAt(0);
+      int[] p={0,0};list.getLocationInWindow(p);
+      finger(w,0,1000,140,p[1]+120);finger(w,2,1760,140,p[1]+245);
+      assertTrue(a.touch.dragging);assertTrue(list.getScaleY()>1);
+      finger(w,3,1780,140,p[1]+245);assertEquals(1,list.getScaleY(),0);
+      assertNull(a.touch.rail);assertNull(a.touch.pressed);
+    }
+  }
+  @Test public void toolRailIsHorizontalAndCancellable()throws Exception{
+    try(ActivityController<MainActivity> h=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=h.get();a.sample();settle(a);prepare(a);
+      Window w=a.getWindow();
+      android.widget.HorizontalScrollView rail=(android.widget.HorizontalScrollView)a.tools.getParent();
+      int[] p={0,0};rail.getLocationInWindow(p);
+      finger(w,0,1000,p[0]+200,p[1]+22);finger(w,2,1040,p[0]+85,p[1]+22);
+      assertTrue(rail.getScrollX()>0);assertEquals(HAND,a.tool);
+      finger(w,3,1050,p[0]+85,p[1]+22);assertNull(a.touch.rail);
+      assertEquals(1,rail.getScaleX(),0);assertEquals(HAND,a.tool);
+    }
+  }
+  @Test public void dialogButtonsParticipateAndPreferenceSurvivesRestart()throws Exception{
+    try(ActivityController<MainActivity> h=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=h.get();
+      AlertDialog d=a.dialog("Testing").setPositiveButton("OK",null).show();
+      assertTrue(d.getWindow().getCallback() instanceof Touch.Hook);
+      View b=d.getButton(-1);View decor=d.getWindow().getDecorView();
+      decor.measure(View.MeasureSpec.makeMeasureSpec(390,1073741824),View.MeasureSpec.makeMeasureSpec(480,1073741824));
+      decor.layout(0,0,390,480);
+      Rect bounds=new Rect();b.getDrawingRect(bounds);
+      ((ViewGroup)decor).offsetDescendantRectToMyCoords(b,bounds);
+      int[] p={bounds.left,bounds.top};
+      finger(d.getWindow(),0,1000,p[0]+b.getWidth()/2f,p[1]+b.getHeight()/2f);
+      assertNotNull(a.touch.pressed);assertSame(b,a.touch.pressed.view);
+      finger(d.getWindow(),3,1030,p[0]+1,p[1]+1);d.dismiss();
+      a.touch.preferLess=false;a.touch.preference();assertTrue(new Touch(a).preferLess);
+      a.touch.preference();assertFalse(new Touch(a).preferLess);
+    }
+  }
 }

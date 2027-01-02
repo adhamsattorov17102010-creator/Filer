@@ -40,7 +40,7 @@ cp adaptive.xml "$work/res/mipmap-anydpi-v26/filer.xml"
 cp NOTICE.txt PRIVACY.md "$work/assets/"
 "$BT/aapt2" compile --dir "$work/res" -o "$work/res.zip"
 "$BT/aapt2" link -o "$work/base.apk" -I "$sdk" --manifest AndroidManifest.xml --java "$work/gen" -A "$work/assets" --min-sdk-version 26 --target-sdk-version 36 "$work/res.zip"
-javac -encoding UTF-8 --release 8 -Xlint:-options -cp "$sdk:$work/classes.jar:$work/ocr/classes.jar:$out/lib/*" -d "$work/classes" "$work/gen/dev/filer/reader/R.java" Book.java Icons.java MainActivity.java Paper.java ShareProvider.java PdfTools.java Paragraphs.java Workbench.java CertificatePdf.java Scan.java Updates.java Workspace.java Reading.java Output.java Study.java Review.java Drafts.java Proof.java Cards.java
+javac -encoding UTF-8 --release 8 -Xlint:-options -cp "$sdk:$work/classes.jar:$work/ocr/classes.jar:$out/lib/*" -d "$work/classes" "$work/gen/dev/filer/reader/R.java" Book.java Icons.java MainActivity.java Paper.java Touch.java ShareProvider.java PdfTools.java Paragraphs.java Workbench.java CertificatePdf.java Scan.java Updates.java Workspace.java Reading.java Output.java Study.java Review.java Drafts.java Proof.java Cards.java
 jar cf "$work/app.jar" -C "$work/classes" .
 "$BT/d8" --release --min-api 26 --output "$work/dex" --lib "$sdk" --classpath "$work/classes.jar" "$work/app.jar" "$work/ocr/classes.jar"
 if [[ "${FILER_REUSE_DEX:-0}" != 1 || ! -s "$out/librarydex/classes.dex" ]]; then

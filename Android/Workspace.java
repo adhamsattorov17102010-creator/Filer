@@ -265,6 +265,46 @@ final class Workspace {
         final View grip;
         final TextView link;
         int mode;boolean linked,swapped;float ratio;
+        // A short, bounded coast. Use raw pointer coordinates because the handle itself moves.
+        final class Divider extends Touch.Frame implements View.OnTouchListener {
+            float speed,carry,last,origin;
+            long stamp,grabbed;
+            boolean moved;
+            int span(){return Math.max(1,(vertical()?canvas.getHeight():canvas.getWidth())-a.dp(18));}
+            boolean move(float value){
+                float next=Math.max(.25f,Math.min(.75f,value));
+                if(next!=ratio){ratio=next;weights();}
+                return next==value;
+            }
+            public boolean onTouch(View v,MotionEvent e){
+                int event=e.getActionMasked();long now=e.getEventTime();
+                float at=vertical()?e.getRawY():e.getRawX();
+                if(event==MotionEvent.ACTION_DOWN){
+                    carry=scheduled?speed:0;stop();speed=0;grabbed=stamp=now;
+                    last=origin=at;moved=false;grip.setBackground(a.shape(a.green,3));
+                }else if(event==MotionEvent.ACTION_MOVE){
+                    float delta=(at-last)/span();long ms=now-stamp;
+                    moved|=Math.abs(at-origin)>a.touch.slop;
+                    if(ms>0)speed=Touch.clamp(delta*1000/ms*.7f+speed*.3f,1.7f);
+                    move(ratio+delta);last=at;stamp=now;
+                }else if(event==MotionEvent.ACTION_UP||event==MotionEvent.ACTION_CANCEL){
+                    grip.setBackground(a.shape(a.muted,3));
+                    speed=Touch.handoff(moved&&now-stamp<70?speed:0,carry,now-grabbed);
+                    if(event==MotionEvent.ACTION_UP&&!a.touch.reduced()&&Math.abs(speed)>.13f)start();
+                    else{speed=0;save();}
+                }
+                return true;
+            }
+            boolean step(float dt){
+                if(pair!=Split.this||!canvas.isAttachedToWindow())return false;
+                float decay=(float)Math.exp(-16*dt);
+                boolean more=!a.touch.reduced()&&move(ratio+speed*(1-decay)/16);
+                speed*=decay;
+                if(!more||Math.abs(speed)*span()<6){speed=0;save();return false;}
+                return true;
+            }
+        }
+        final Divider divider=new Divider();
         Split(Book first,Book second,int i,int j,float z,float otherZoom,boolean sync,int axis,float share){
             left=new Pane(first,i,z);right=new Pane(second,j,otherZoom);mode=axis;linked=sync;ratio=Math.max(.25f,Math.min(.75f,share));
             bar.setBackgroundColor(a.card);body.addView(bar,a.lp(MATCH,a.dp(46)));
@@ -279,14 +319,7 @@ final class Workspace {
             }));
             body.addView(canvas,new LinearLayout.LayoutParams(MATCH,0,1));canvas.setBackgroundColor(a.border);
             grip=new View(a);grip.setContentDescription("Drag to resize panes");
-            grip.setOnTouchListener((v,e)->{
-                if(e.getActionMasked()==MotionEvent.ACTION_MOVE){
-                    int[] loc=new int[2];canvas.getLocationOnScreen(loc);
-                    float value=vertical()?(e.getRawY()-loc[1])/Math.max(1,canvas.getHeight()):(e.getRawX()-loc[0])/Math.max(1,canvas.getWidth());
-                    ratio=Math.max(.25f,Math.min(.75f,value));weights();
-                }else if(e.getActionMasked()==MotionEvent.ACTION_UP)save();
-                return true;
-            });
+            grip.setOnTouchListener(divider);
             layout();
         }
         Pane other(Pane pane){return left==pane?right:left;}
@@ -295,7 +328,7 @@ final class Workspace {
         LinearLayout.LayoutParams part(float w){return new LinearLayout.LayoutParams(vertical()?MATCH:0,vertical()?0:MATCH,w);}
         void weights(){canvas.getChildAt(0).setLayoutParams(part(ratio));canvas.getChildAt(2).setLayoutParams(part(1-ratio));}
         void layout(){
-            canvas.removeAllViews();boolean vert=vertical();canvas.setOrientation(vert?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+            divider.stop();canvas.removeAllViews();boolean vert=vertical();canvas.setOrientation(vert?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
             canvas.addView((swapped?right:left).group,part(ratio));
             FrameLayout handle=new FrameLayout(a);handle.setBackgroundColor(a.border);grip.setBackground(a.shape(a.muted,3));
             if(grip.getParent()!=null)((ViewGroup)grip.getParent()).removeView(grip);

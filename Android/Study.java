@@ -176,6 +176,7 @@ final class Study {
     void go(int index){
         if(!active())return;
         int page=clamp(index,0,count()-1);
+        if(a.touch.rail!=null&&a.touch.rail.view==list)a.touch.rail.finish();
         list.setSelectionFromTop(page,0);update(page);
     }
     void jump(){

@@ -30,6 +30,7 @@ public final class MainActivity extends Activity {
     static final int MATCH=-1,WRAP=-2;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     SharedPreferences prefs;
+    Touch touch;
     final Workbench workbench=new Workbench(this);
     final Output output=new Output(this);
     final Study study=new Study(this);
@@ -69,6 +70,8 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         PDFBoxResourceLoader.init(getApplicationContext());
         prefs=getSharedPreferences("filer",MODE_PRIVATE);
+        touch=new Touch(this);
+        getWindow().setCallback(touch.new Hook(getWindow()));
         textHue=prefs.getInt("ink",0xff1261cd);highlightHue=prefs.getInt("high",0xffffcb13);
         night=prefs.getBoolean("night",false);
         dark=prefs.getBoolean("dark",(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES);
@@ -120,9 +123,9 @@ public final class MainActivity extends Activity {
         super.onWindowFocusChanged(focus);
         if(focus&&root!=null)root.post(updates::showOnHome);
     }
-    @Override public void onPause(){drafts.flush();if(workspace.pair!=null)workspace.pair.remember();remember();workspace.save();super.onPause();}
+    @Override public void onPause(){touch.clear();drafts.flush();if(workspace.pair!=null)workspace.pair.remember();remember();workspace.save();super.onPause();}
     @Override public void onDestroy(){
-        alive=false;study.detach();reading.stop();if(workbench.running!=null)workbench.running.stop();if(paper!=null)paper.ticket++;
+        alive=false;touch.clear();study.detach();reading.stop();if(workbench.running!=null)workbench.running.stop();if(paper!=null)paper.ticket++;
         for(Book b:tabs)worker.execute(b::close);worker.shutdown();super.onDestroy();
     }
     void palette(){
@@ -150,7 +153,11 @@ public final class MainActivity extends Activity {
     void single(TextView t){t.setSingleLine(true);t.setEllipsize(TextUtils.TruncateAt.END);}
     GradientDrawable shape(int c,int radius){GradientDrawable g=new GradientDrawable();g.setColor(c);g.setCornerRadius(dp(radius));return g;}
     void tap(View v,int c,int radius,Runnable click){
-        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x3300b474),shape(c,radius),shape(Color.WHITE,radius)));
+        touch.corners.put(v,radius);
+        StateListDrawable states=new StateListDrawable();
+        GradientDrawable focused=shape(c,radius);focused.setStroke(dp(2),green);
+        states.addState(new int[]{android.R.attr.state_focused},focused);
+        states.addState(new int[0],shape(c,radius));v.setBackground(states);
         v.setOnClickListener(b->{if(!busy)click.run();});v.setFocusable(true);v.setClickable(true);
     }
     Icons ico(String name,String hint,int color,Runnable click){
@@ -163,7 +170,7 @@ public final class MainActivity extends Activity {
         TextView v=label(text,14,color,true);v.setGravity(Gravity.CENTER);pad(v,14,11);v.setMinHeight(dp(44));tap(v,fill,14,r);return v;
     }
     void note(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
-    AlertDialog.Builder dialog(String title){return new AlertDialog.Builder(this,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setTitle(title);}
+    AlertDialog.Builder dialog(String title){return touch.dialog(title,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);}
     void error(Throwable e){
         if(!alive||isFinishing())return;
         String s=e instanceof OutOfMemoryError?"This operation needs more memory. Try fewer pages or a smaller image.":
@@ -260,11 +267,11 @@ public final class MainActivity extends Activity {
         l.addView(r,lp(MATCH,WRAP));gap(l,7);
     }
     void preferences(){
-        menu("Filer for Android",new String[]{dark?"Use light theme":"Use dark theme","Open the sample PDF","Updates","Privacy","About and licenses",workspace.enabled()?"Reopen saved tabs  ·  On":"Reopen saved tabs  ·  Off","Draft recovery"},i->{
+        menu("Filer for Android",new String[]{dark?"Use light theme":"Use dark theme","Open the sample PDF","Updates","Privacy","About and licenses",workspace.enabled()?"Reopen saved tabs  ·  On":"Reopen saved tabs  ·  Off","Draft recovery",touch.preferLess?"Reduce motion  ·  On":(touch.reduced()?"Reduce motion  ·  On in Android":"Reduce motion  ·  Follow Android")},i->{
             if(i==0)theme();if(i==1)sample();
             if(i==2)updates.options();
             if(i==3)try(Scanner in=new Scanner(getAssets().open("PRIVACY.md"),"UTF-8")){in.useDelimiter("\\A");readText("Privacy",in.next());}catch(IOException e){error(e);}
-            if(i==4)about();if(i==5)workspace.configure();if(i==6)drafts.menu();
+            if(i==4)about();if(i==5)workspace.configure();if(i==6)drafts.menu();if(i==7)touch.preference();
         });
     }
     void about(){
@@ -589,7 +596,7 @@ public final class MainActivity extends Activity {
     void zoomOptions(){
         menu("Zoom relative to page fit",new String[]{"Fit page","Fit width","150%","200%","300%","500%"},i->{
             float z=new float[]{1,Math.max(1,(paper.getWidth()-dp(18))*paper.zoom/(paper.factor*paper.leaf.viewWidth())),1.5f,2,3,5}[i];
-            paper.setZoom(z,paper.getWidth()/2f,paper.getHeight()/2f);
+            paper.glide.zoomTo(z,paper.getWidth()/2f,paper.getHeight()/2f);
         });
     }
     static final String[] TOOL_NAMES={"Read","Pen","Highlight","Text","Box","Sign","Image","Move","Erase","Line","Redact","Field","Check","Edit text","OCR","Select","Note","Scroll"};
@@ -622,11 +629,11 @@ public final class MainActivity extends Activity {
         if(k==SCAN){workbench.scan();return;}
         if((k==FIELD||k==CHECK)&&PdfTools.hasRedaction(book.state.pages)){note("Redaction flattens fillable fields.");return;}
         tool=k;
-        if(paper!=null)paper.cancel();
+        if(paper!=null){paper.glide.halt();paper.cancel();}
         if(formatRow==null)return;
         if(toolButtons.containsKey(k)){
             View chosen=toolButtons.get(k);
-            chosen.post(()->{if(chosen.isAttachedToWindow())chosen.requestRectangleOnScreen(new Rect(0,0,chosen.getWidth(),chosen.getHeight()),false);});
+            chosen.post(()->{if(chosen.isAttachedToWindow())chosen.requestRectangleOnScreen(new Rect(0,0,chosen.getWidth(),chosen.getHeight()),true);});
         }
         for(int key:toolButtons.keySet()){
             LinearLayout item=(LinearLayout)toolButtons.get(key);boolean chosen=key==k;
