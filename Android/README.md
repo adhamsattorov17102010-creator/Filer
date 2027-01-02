@@ -4,7 +4,7 @@ Filer is a native PDF reader and editor for Android 8.0 and later. Document tool
 
 ## Try it
 
-If you have Filer 1.1, 1.2 or 1.3, save your work and choose **Home → ⋮ → Updates → Check for updates**. You can also get **Filer.apk** from the [1.4.0 Android release](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/android-v1.4.0). Install over your existing app to keep preferences and recent files. Tap **Try a sample PDF** on the first screen to experiment with a two-page document. You can open the tour again from the home menu.
+If you have Filer 1.1 through 1.4.0, save your work and choose **Home → ⋮ → Updates → Check for updates**. You can also get **Filer.apk** from the [1.4.1 Android release](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/android-v1.4.1). Install over your existing app to keep preferences and recent files. Tap **Try a sample PDF** on the first screen to experiment with a two-page document. You can open the tour again from the home menu.
 
 - Swipe at page fit to turn pages. Pinch or double-tap to zoom. Tap once in Read mode to hide the controls.
 - Tap the filename to switch between up to six open documents. Recent files remember their page where Android grants continuing access.
@@ -12,7 +12,14 @@ If you have Filer 1.1, 1.2 or 1.3, save your work and choose **Home → ⋮ → 
 - Open the grid to reorder, rotate, copy, insert, delete or extract pages. Hold a thumbnail to drag it. The grid menu accepts ranges such as `1-3,5,8-9`.
 - Create a blank page, convert photos to a PDF or combine several PDFs. Search and copy selectable page text. Share, print or export a page as PNG.
 
-## New in 1.4.0
+## Maintenance update 1.4.1
+
+- Save a copy reads the PDF back from the chosen provider before clearing a draft or closing the tab. If Filer cannot verify the bytes, keep your tab open and save to another folder. Editing the tab while the picker is open keeps later changes marked as unsaved.
+- Saving over a source document through a second Android picker path is blocked when both paths use the same provider and document ID.
+- Rearranging pages keeps internal jumps to the included pages. Extraction removes links to excluded pages and fixes annotation references. Copies of ordinary text and checkbox fields can be edited independently after reopening. Keep the source and review complex forms after changing the page order.
+- Page ranges handle pasted nonbreaking spaces, common dash variants, semicolons and full-width commas.
+
+## Added in 1.4.0
 
 ### Read and study
 
@@ -70,7 +77,7 @@ Tap **Tools** at the lower left of the reader.
 - **Forms** creates editable text fields and checkboxes. Drag to draw and use **Move** to set an initial value. Save and reopen a copy to use **Fill an existing form**. This handles ordinary AcroForm text and checkbox fields. XFA and password fields are excluded.
 - **Redact** covers the selected region and rebuilds every exported page as a flattened image. The exported copy has no original document metadata, text layers, live fields or embedded attachments. The original document and undo history still exist. Review every exported page before sharing. Ordinary drawing, highlighting and text editing do not redact information.
 - **Sign with certificate** uses an RSA or EC identity selected through Android. Filer verifies the detached signature on the exported copy. Certificate trust depends on the recipient's trust settings. The handwritten **Sign** tool remains available. Keep original signed files. Editing or reorganizing a signed document can invalidate signatures.
-- The Home menu contains **Updates**. Check manually or opt in to daily checks at startup. Android-specific release tags use the format `android-v1.4.0`. Filer checks the release digest, Android package, version and signing certificate before handing the file to the Android installer. A user action is required to download and install an update. 1.0.0 users need to install this update manually.
+- The Home menu contains **Updates**. Check manually or opt in to daily checks at startup. Android-specific release tags use the format `android-v1.4.1`. Filer checks the release digest, Android package, version and signing certificate before handing the file to the Android installer. A user action is required to download and install an update. 1.0.0 users need to install this update manually.
 
 ## Saving and privacy
 

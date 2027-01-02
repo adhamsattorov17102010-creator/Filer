@@ -166,6 +166,7 @@ public class Check {
       a.save(null,false);settle(a);assertNotNull(a.pending);
       ByteArrayOutputStream buffer=new ByteArrayOutputStream();
       Shadows.shadowOf(a.getContentResolver()).registerOutputStream(dest,buffer);
+      Shadows.shadowOf(a.getContentResolver()).registerInputStreamSupplier(dest,()->new ByteArrayInputStream(buffer.toByteArray()));
       a.onActivityResult(MainActivity.WRITE,Activity.RESULT_OK,new Intent().setData(dest));settle(a);
       assertFalse(a.book.dirty());assertNull(a.pending);assertEquals(dest,a.book.original);
       assertEquals(1,a.previousPage(dest));
@@ -306,7 +307,7 @@ public class Check {
     return new org.json.JSONObject().put("tag_name",tag).put("assets",new org.json.JSONArray().put(asset));
   }
   @Test public void androidReleases()throws Exception{
-    assertNull(Updates.latest(new org.json.JSONArray().put(release("1.0.0")).put(release("1.1.0")).put(release("1.2.0")).put(release("1.3.0")).put(release("1.4.0")).toString()));
+    assertNull(Updates.latest(new org.json.JSONArray().put(release("1.0.0")).put(release("1.1.0")).put(release("1.2.0")).put(release("1.3.0")).put(release("1.4.0")).put(release("1.4.1")).toString()));
     org.json.JSONArray list=new org.json.JSONArray().put(release("1.8.0")).put(release("1.12.1")).put(release("1.2.0"))
        .put(release("1.14.0").put("draft",true)).put(release("6.2.0").put("tag_name","v6.2.0"));
     org.json.JSONObject external=release("9.0.0");external.getJSONArray("assets").getJSONObject(0).put("browser_download_url","https://example.invalid/Filer.apk");
@@ -549,11 +550,12 @@ public class Check {
   @Test public void skippedRelease()throws Exception{
     try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
       MainActivity a=controller.get();
-      Updates.Release r=Updates.latest(new org.json.JSONArray().put(release("1.2.0")).put(release("1.4.1")).toString());
-      assertEquals("1.4.1",r.name);
+      String nextVersion=(Integer.parseInt(Updates.VERSION.split("[.]")[0])+1)+".0.0";
+      Updates.Release r=Updates.latest(new org.json.JSONArray().put(release("1.2.0")).put(release(nextVersion)).toString());
+      assertEquals(nextVersion,r.name);
       a.updates.offer(r);AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
       assertNotNull(dialog);dialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick();settle(a);
-      assertEquals("1.4.1",a.prefs.getString("skipVersion",""));
+      assertEquals(nextVersion,a.prefs.getString("skipVersion",""));
       a.updates.offer(r);assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
       ShadowAlertDialog.getLatestAlertDialog().dismiss();
     }
@@ -828,7 +830,9 @@ public class Check {
         File file=Drafts.path(a.book);assertTrue(file.exists());a.save(null,false);settle(a);
         a.onActivityResult(MainActivity.WRITE,Activity.RESULT_CANCELED,null);settle(a);assertTrue(file.exists());
         a.save(null,false);settle(a);Uri dest=Uri.parse("content://example.test/keep");
-        Shadows.shadowOf(a.getContentResolver()).registerOutputStream(dest,new ByteArrayOutputStream());
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        Shadows.shadowOf(a.getContentResolver()).registerOutputStream(dest,bytes);
+        Shadows.shadowOf(a.getContentResolver()).registerInputStreamSupplier(dest,()->new ByteArrayInputStream(bytes.toByteArray()));
         a.onActivityResult(MainActivity.WRITE,Activity.RESULT_OK,new Intent().setData(dest));settle(a);
         assertFalse(a.book.dirty());assertFalse(file.exists());
     }
@@ -929,6 +933,125 @@ public class Check {
         root.findViewsWithText(reveal,"Reveal answer",View.FIND_VIEWS_WITH_TEXT);
         assertEquals(1,reveal.size());reveal.get(0).performClick();settle(a);
         assertEquals(View.GONE,reveal.get(0).getVisibility());d.dismiss();
+    }
+  }
+  static void linkedSample(Book b)throws Exception{
+    File f=new File(b.dir,"links.pdf");
+    try(PDDocument doc=new PDDocument()){
+        PDPage first=new PDPage(),middle=new PDPage(),last=new PDPage();
+        doc.addPage(first);doc.addPage(middle);doc.addPage(last);
+        last.getCOSObject().setString(com.tom_roush.pdfbox.cos.COSName.getPDFName("Fixture"),"EXCLUDED-PAGE-XYZ");
+        PDAnnotationText n=new PDAnnotationText();n.setRectangle(new PDRectangle(8,18,15,16));n.setContents("Margin note");n.setPage(first);
+        first.getAnnotations().add(n);
+        PDAnnotationLink link=new PDAnnotationLink();link.setRectangle(new PDRectangle(12,610,100,30));
+        com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination dest=new com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination();
+        dest.setPage(last);link.setDestination(dest);first.getAnnotations().add(link);doc.save(f);
+    }
+    b.start(b.readFile(f,null,""),false);
+  }
+  @Test public void reorderedLinksSurviveSaveAndReopen()throws Exception{
+    try(Book b=new Book(ctx,"before.pdf");Book copy=new Book(ctx,"copy.pdf")){
+        linkedSample(b);b.relocate(2,0);
+        File file=b.export(b.state.pages);saveFixture(file,"ordered141.pdf");
+        copy.start(copy.readFile(file,null,""),false);
+        List<Review.Target> links=Review.targets(copy.state.pages.get(1));
+        assertTrue(links.stream().anyMatch(t->t.destination==0));
+    }
+  }
+  @Test public void extractionDropsRemovedPageReferences()throws Exception{
+    try(Book b=new Book(ctx,"three.pdf")){
+        linkedSample(b);File one=b.export(Collections.singletonList(b.state.pages.get(0)));saveFixture(one,"extract141.pdf");
+        try(PDDocument check=b.load(one,"")){
+            assertEquals(1,check.getNumberOfPages());PDPage p=check.getPage(0);
+            assertEquals(1,p.getAnnotations().size());
+            PDAnnotation note=p.getAnnotations().get(0);assertEquals("Margin note",note.getContents());
+            assertSame(p.getCOSObject(),note.getPage().getCOSObject());
+            for(com.tom_roush.pdfbox.cos.COSObject obj:check.getDocument().getObjects()){
+                if(obj.getObject() instanceof com.tom_roush.pdfbox.cos.COSDictionary)
+                    assertFalse(((com.tom_roush.pdfbox.cos.COSDictionary)obj.getObject()).containsKey("Fixture"));
+            }
+        }
+    }
+  }
+  @Test public void interruptedDestinationKeepsEditsAndDraft()throws Exception{
+    try(ActivityController<MainActivity> ctl=Robolectric.buildActivity(MainActivity.class).setup()){
+        MainActivity a=ctl.get();a.prefs.edit().putBoolean("draftsEnabled",true).apply();a.sample();settle(a);
+        a.mark(sticky("Keep this note"),-1);Book book=a.book;a.drafts.flush();settle(a);
+        File draft=Drafts.path(book);assertTrue(draft.isFile());
+        a.save(null,true);settle(a);Uri dest=Uri.parse("content://example.test/incomplete");
+        Shadows.shadowOf(a.getContentResolver()).registerOutputStream(dest,new ByteArrayOutputStream());
+        Shadows.shadowOf(a.getContentResolver()).registerInputStreamSupplier(dest,()->new ByteArrayInputStream(new byte[]{1,2,3}));
+        a.writeTo(dest);settle(a);assertSame(book,a.book);assertTrue(book.dirty());assertTrue(draft.isFile());
+        assertNull(a.pending);assertNotEquals(dest,book.original);
+    }
+  }
+  @Test public void switchingTabsWhilePickingDestinationClearsPendingCopy()throws Exception{
+    try(ActivityController<MainActivity> ctl=Robolectric.buildActivity(MainActivity.class).setup()){
+        MainActivity a=ctl.get();a.sample();settle(a);a.mark(sticky("One"),-1);Book first=a.book;
+        a.save(null,true);settle(a);File pending=a.pending;assertTrue(pending.exists());
+        a.sample();settle(a);assertNotSame(first,a.book);a.writeTo(Uri.parse("content://test/unused"));settle(a);
+        assertNull(a.pending);assertFalse(pending.exists());assertTrue(first.dirty());assertTrue(a.tabs.contains(first));
+    }
+  }
+  @Test public void pastedPageSelectors()throws Exception{
+    assertArrayEquals(new int[]{0,1,2,4,7,8},range("1‑3， 5;8−9",10));
+    assertArrayEquals(new int[]{1,2,3},range("2\u00a0–\u00a04",4));
+    assertThrows(IllegalArgumentException.class,()->range("1,,2",4));
+  }
+  @Test public void copiedFormFieldsStayIndependent()throws Exception{
+    try(Book b=new Book(ctx,"form.pdf");Book copy=new Book(ctx,"copied.pdf")){
+      Leaf p=blank();Mark text=new Mark(FIELD,0,1);text.x=40;text.y=95;text.w=180;text.h=28;text.text="Original";
+      Mark tick=new Mark(CHECK,0,1);tick.x=39;tick.y=146;tick.w=28;tick.h=28;tick.text="Off";
+      p.marks.add(text);p.marks.add(tick);
+      b.start(b.readFile(b.export(Arrays.asList(p,blank())),null,""),false);
+      b.add(Collections.singletonList(b.state.page().copy()),1);
+      File merged=b.export(b.state.pages);saveFixture(merged,"fields141.pdf");
+      copy.start(copy.readFile(merged,null,""),false);
+      List<PdfTools.Field> fields=PdfTools.fields(copy);assertEquals(4,fields.size());
+      assertEquals("Original",fields.get(0).value);assertEquals("Original",fields.get(2).value);
+      assertNotEquals(fields.get(0).name,fields.get(2).name);
+      copy.commit(PdfTools.fill(copy,fields.get(2).name,"Changed"));fields=PdfTools.fields(copy);
+      assertEquals("Original",fields.get(0).value);assertEquals("Changed",fields.get(2).value);
+      copy.commit(PdfTools.fill(copy,fields.get(1).name,"Yes"));fields=PdfTools.fields(copy);
+      assertEquals("Yes",fields.get(1).value);assertEquals("Off",fields.get(3).value);
+    }
+  }
+  @Test public void differentPickerPathsToOriginalAreRejected(){
+    Uri simple=Uri.parse("content://sample/document/primary%3Afile.pdf");
+    Uri tree=Uri.parse("content://sample/tree/primary%3A/document/primary%3Afile.pdf");
+    assertTrue(MainActivity.sameDocument(simple,tree));
+    assertTrue(MainActivity.sameDocument(tree,simple));
+    assertFalse(MainActivity.sameDocument(tree,Uri.parse("content://other/document/primary%3Afile.pdf")));
+    assertFalse(MainActivity.sameDocument(simple,Uri.parse("content://sample/document/primary%3Bfile.pdf")));
+    assertFalse(MainActivity.sameDocument(tree,null));
+  }
+  @Test public void verifyLongCopyAndRejectTruncationAndExtraData()throws Exception{
+    try(ActivityController<MainActivity> ctl=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=ctl.get();Uri dest=Uri.parse("content://example.test/large");
+      File f=File.createTempFile("pdf-verify",".tmp",a.getCacheDir());
+      byte[] data=new byte[151127];new Random(1).nextBytes(data);
+      try(FileOutputStream out=new FileOutputStream(f)){out.write(data);}
+      ShadowContentResolver resolver=Shadows.shadowOf(a.getContentResolver());
+      resolver.registerInputStreamSupplier(dest,()->new ByteArrayInputStream(data));a.verifyCopy(f,dest);
+      for(int len:new int[]{0,64,65536,data.length-1,data.length+1}){
+        resolver.registerInputStreamSupplier(dest,()->new ByteArrayInputStream(Arrays.copyOf(data,len)));
+        assertThrows(IOException.class,()->a.verifyCopy(f,dest));
+      }
+      data[100000]^=1;
+      resolver.registerInputStreamSupplier(dest,()->new ByteArrayInputStream(data));
+      assertThrows(IOException.class,()->a.verifyCopy(f,dest));f.delete();
+    }
+  }
+  @Test public void closeOnlyWhenLatestEditsAreSaved()throws Exception{
+    try(ActivityController<MainActivity> ctl=Robolectric.buildActivity(MainActivity.class).setup()){
+      MainActivity a=ctl.get();a.sample();settle(a);Book b=a.book;
+      a.mark(sticky("Before"),-1);a.save(null,true);settle(a);
+      a.mark(sticky("Later"),-1);Uri dest=Uri.parse("content://example.test/copy");
+      ByteArrayOutputStream buffer=new ByteArrayOutputStream();
+      Shadows.shadowOf(a.getContentResolver()).registerOutputStream(dest,buffer);
+      Shadows.shadowOf(a.getContentResolver()).registerInputStreamSupplier(dest,()->new ByteArrayInputStream(buffer.toByteArray()));
+      a.writeTo(dest);settle(a);
+      assertSame(b,a.book);assertTrue(b.dirty());assertNotNull(b.saved);assertNotSame(b.state,b.saved);
     }
   }
 }

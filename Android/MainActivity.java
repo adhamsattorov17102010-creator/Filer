@@ -955,22 +955,54 @@ public final class MainActivity extends Activity {
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,name);
         try{startActivityForResult(i,WRITE);}catch(ActivityNotFoundException e){clearExport();note("Install a file picker to save a copy.");}
     }
-    void writeTo(Uri dest){
-        if(pending==null||book!=targetBook||book==null){note("Choose Save a copy again.");return;}
-        for(Book b:tabs){
-            if(dest.equals(b.original)){clearExport();note("Please choose a new file for your copy.");return;}
-            for(Book.Source s:b.sources)if(dest.equals(s.uri)){clearExport();note("Choose a different name to keep the original.");return;}
+    static boolean sameDocument(Uri first,Uri second){
+        if(first==null||second==null)return false;
+        if(first.equals(second))return true;
+        if(!"content".equals(first.getScheme())||!"content".equals(second.getScheme())
+            ||!Objects.equals(first.getAuthority(),second.getAuthority()))return false;
+        try{
+            return android.provider.DocumentsContract.getDocumentId(first)
+                .equals(android.provider.DocumentsContract.getDocumentId(second));
+        }catch(IllegalArgumentException|NullPointerException bad){return false;}
+    }
+    // Some file providers accept a write and silently leave only a prefix.
+    // Reopen the chosen file before releasing a draft or closing a document.
+    void verifyCopy(File staged,Uri dest)throws IOException{
+        try(InputStream reopened=getContentResolver().openInputStream(dest);
+            InputStream local=new FileInputStream(staged)){
+            if(reopened==null)throw new IOException();
+            DataInputStream remote=new DataInputStream(reopened);
+            byte[] left=new byte[65536],right=new byte[left.length];
+            int n;
+            while((n=local.read(left))!=-1){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                remote.readFully(right,0,n);
+                if(!Arrays.equals(left,right))throw new IOException();
+            }
+            if(remote.read()!=-1)throw new IOException();
+        }catch(IOException|RuntimeException bad){
+            throw new IOException("Could not verify the saved PDF. Your tab is still open. Check the copy or save to a different folder.",bad);
         }
-        File f=pending;
+    }
+    void writeTo(Uri dest){
+        if(pending==null||book!=targetBook||book==null){clearExport();note("Choose Save a copy again.");return;}
+        for(Book b:tabs){
+            if(sameDocument(dest,b.original)){clearExport();note("Please choose a new file for your copy.");return;}
+            for(Book.Source s:b.sources)if(sameDocument(dest,s.uri)){clearExport();note("Choose a different name to keep the original.");return;}
+        }
+        File f=pending;boolean verify=fullSave;
         task("Saving your copy…",()->{
             try(InputStream in=new BufferedInputStream(new FileInputStream(f));OutputStream out=getContentResolver().openOutputStream(dest,"wt")){
                 Book.copy(in,out,Long.MAX_VALUE);
             }
+            if(verify)verifyCopy(f,dest);
             return Book.name(this,dest);
         },actualName->{
             boolean close=closeAfter;
             if(fullSave){
-                book.saved=outputFrame;drafts.remove(book);book.original=dest;book.title=actualName;persist(dest);remember();workspace.save();
+                book.saved=outputFrame;
+                if(!book.dirty())drafts.remove(book);
+                book.original=dest;book.title=actualName;persist(dest);remember();workspace.save();
             }else if(outputMime.equals("application/pdf")){persist(dest);remember(new Recent(dest,actualName,0,0));}
             clearExport();note("Saved "+actualName);
             if(close&&!book.dirty())removeBook();else update(false);

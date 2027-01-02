@@ -45,6 +45,106 @@ final class Review {
         return n instanceof PDAnnotationText&&id!=null&&id.startsWith("Filer-")&&!n.isLocked()&&!n.isReadOnly()&&!n.isLockedContents()
                 &&!n.getCOSObject().containsKey(COSName.getPDFName("RC"));
     }
+    // PDFBox imports the page dictionary, but its annotations can still point
+    // into the original page tree. Rebuild links against the final page order.
+    static final class Imported {
+        final PDDocument out;
+        final Map<Source,Map<Integer,PDPage>> targets=new IdentityHashMap<>();
+        final Map<Source,Map<COSDictionary,Integer>> positions=new IdentityHashMap<>();
+        final List<Runnable> pending=new ArrayList<>();
+        final Set<String> names=new HashSet<>();
+        Imported(PDDocument output,List<Leaf> pages){
+            out=output;
+            for(Leaf p:pages)if(p.source!=null)
+                targets.computeIfAbsent(p.source,key->new HashMap<>()).put(p.number,null);
+        }
+        void resolve(){for(Runnable save:pending)save.run();}
+        boolean link(PDDocument in,Leaf leaf,PDPage page,COSDictionary dict)throws IOException{
+            PDAnnotationLink a=new PDAnnotationLink(dict);
+            PDDestination dest=a.getDestination();
+            if(dest==null){
+                PDAction action=a.getAction();
+                if(!(action instanceof PDActionGoTo))return true;
+                dest=((PDActionGoTo)action).getDestination();
+            }
+            if(dest instanceof PDNamedDestination)dest=in.getDocumentCatalog().findNamedDestinationPage((PDNamedDestination)dest);
+            if(!(dest instanceof PDPageDestination))return false;
+            PDPageDestination local=(PDPageDestination)dest;PDPage target=local.getPage();
+            Map<COSDictionary,Integer> index=positions.get(leaf.source);
+            if(index==null){
+                index=new IdentityHashMap<>();int j=0;
+                for(PDPage p:in.getPages())index.put(p.getCOSObject(),j++);
+                positions.put(leaf.source,index);
+            }
+            Integer n=target==null?Integer.valueOf(local.getPageNumber()):index.get(target.getCOSObject());
+            Map<Integer,PDPage> map=targets.get(leaf.source);
+            if(n==null||!map.containsKey(n))return false;
+            COSArray source=local.getCOSObject();
+            if(source.size()<2)return false;
+            COSArray copy=new COSArray();copy.addAll(source);
+            dict.removeItem(COSName.A);dict.setItem(COSName.DEST,copy);
+            pending.add(()->copy.set(0,(n==leaf.number?page:map.get(n)).getCOSObject()));
+            return true;
+        }
+        void widget(PDDocument in,COSDictionary d){
+            // Detach field parents so a sibling on an omitted page cannot
+            // carry its old page tree. Retain simple text and checkbox fields.
+            COSBase parent=d.getDictionaryObject(COSName.PARENT);
+            for(int level=0;level<32&&parent instanceof COSDictionary;level++){
+                COSDictionary node=(COSDictionary)parent;
+                for(String name:new String[]{"FT","T","Ff","V","DV","DA","Q","MaxLen"}){
+                    COSName key=COSName.getPDFName(name);
+                    if(!d.containsKey(key)&&node.containsKey(key))d.setItem(key,node.getItem(key));
+                }
+                parent=node.getDictionaryObject(COSName.PARENT);
+            }
+            d.removeItem(COSName.PARENT);d.removeItem(COSName.KIDS);
+            String ft=d.getNameAsString(COSName.FT),stem=d.getString(COSName.T);
+            if(stem==null||stem.isEmpty()||!("Tx".equals(ft)||("Btn".equals(ft)&&(d.getInt(COSName.FF,0)&49152)==0)))return;
+            com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm form=out.getDocumentCatalog().getAcroForm();
+            if(form==null){
+                form=new com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm(out);
+                out.getDocumentCatalog().setAcroForm(form);
+                com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm old=in.getDocumentCatalog().getAcroForm();
+                if(old!=null){
+                    if(old.getDefaultResources()!=null)form.setDefaultResources(privateResources(old.getDefaultResources()));
+                    if(old.getDefaultAppearance()!=null)form.setDefaultAppearance(old.getDefaultAppearance());
+                }
+            }
+            String root=stem.replace('.','_'),chosen=root;
+            for(int k=2;names.contains(chosen)||form.getField(chosen)!=null;k++)chosen=root+"_"+k;
+            names.add(chosen);d.setString(COSName.T,chosen);
+            COSArray fields=(COSArray)form.getCOSObject().getDictionaryObject(COSName.FIELDS);
+            if(fields==null){fields=new COSArray();form.getCOSObject().setItem(COSName.FIELDS,fields);}
+            fields.add(d);
+        }
+        void prepare(PDDocument in,PDPage src,PDPage page,Leaf leaf)throws IOException{
+            Map<Integer,PDPage> map=targets.get(leaf.source);
+            if(map.get(leaf.number)==null)map.put(leaf.number,page);
+            COSBase stored=src.getCOSObject().getDictionaryObject(COSName.ANNOTS);
+            if(!(stored instanceof COSArray))return;
+            COSArray original=(COSArray)stored,clean=new COSArray();
+            Map<COSDictionary,COSDictionary> own=new IdentityHashMap<>();
+            for(int j=0;j<original.size();j++){
+                COSBase ref=original.getObject(j);if(!(ref instanceof COSDictionary))continue;
+                COSDictionary old=(COSDictionary)ref,copy=new COSDictionary(old);
+                String kind=copy.getNameAsString(COSName.SUBTYPE);
+                if("Link".equals(kind)&&!link(in,leaf,page,copy))continue;
+                if("Widget".equals(kind))widget(in,copy);
+                if(copy.containsKey(COSName.P)||"Widget".equals(kind))copy.setItem(COSName.P,page);
+                clean.add(copy);own.put(old,copy);
+            }
+            for(COSDictionary d:own.values()){
+                for(String name:new String[]{"Popup","IRT","Parent"}){
+                    COSName key=COSName.getPDFName(name);
+                    if(!d.containsKey(key))continue;
+                    COSDictionary replacement=own.get(d.getDictionaryObject(key));
+                    if(replacement==null)d.removeItem(key);else d.setItem(key,replacement);
+                }
+            }
+            page.getCOSObject().setItem(COSName.ANNOTS,clean);
+        }
+    }
     static void write(PDPage page,Leaf leaf)throws IOException{
         // Imported pages can share their annotation array. Isolate it before editing.
         COSBase stored=page.getCOSObject().getDictionaryObject(COSName.ANNOTS);

@@ -343,7 +343,8 @@ final class Book implements Closeable {
     }
     static int[] range(String input,int count){
         LinkedHashSet<Integer> pages=new LinkedHashSet<>();
-        String normalized=input.trim().replace('–','-').replace('—','-').replaceAll("\\s*([,-])\\s*","$1");
+        String normalized=input.replace('\u00a0',' ').replace('\u202f',' ').trim().replace('–','-').replace('—','-')
+                .replace('‑','-').replace('−','-').replace('，',',').replace(';',',').replaceAll("\\s*([,-])\\s*","$1");
         if(normalized.isEmpty())throw new IllegalArgumentException("Enter pages, such as 1-3,5,8-9.");
         for(String token:normalized.toLowerCase(Locale.ROOT).split(",",-1)){
             if(token.equals("all")||token.equals("odd")||token.equals("even")){
@@ -442,6 +443,7 @@ final class Book implements Closeable {
         Map<Source,PDDocument> loaded=new HashMap<>();
         try(PDDocument dest=whole?load(pages.get(0).source.file,""):new PDDocument(MemoryUsageSetting.setupMixed(16*1024*1024).setTempDir(dir))){
             Pen pen=new Pen(dest);int index=0,serial=0;
+            Review.Imported imports=whole?null:new Review.Imported(dest,pages);
             for(Leaf p:pages){
                 if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
                 PDPage page;
@@ -452,6 +454,7 @@ final class Book implements Closeable {
                     if(input==null){input=load(p.source.file,"");loaded.put(p.source,input);}
                     PDPage src=input.getPage(p.number);
                     page=dest.importPage(src);page.setResources(privateResources(src.getResources()));
+                    imports.prepare(input,src,page,p);
                 }
                 if(!p.revisions.isEmpty()||Review.hasNotes(p))Review.write(page,p);
                 if(!p.marks.isEmpty()||p.scan!=null){
@@ -465,6 +468,7 @@ final class Book implements Closeable {
                 if(p.turn!=0)page.setRotation((page.getRotation()+90*p.turn)%360);
                 index++;
             }
+            if(imports!=null)imports.resolve();
             dest.save(file);
         }finally{for(PDDocument d:loaded.values())d.close();}
         // Only expose the verified temporary export to the selected destination.
