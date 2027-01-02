@@ -16,7 +16,11 @@ The [user guide](Folio/README.txt) covers tools, supported formats and limitatio
 
 ### Updates
 
-[Download the latest Windows installer](https://github.com/adhamsattorov17102010-creator/Filer/releases/latest) for Windows 10 or 11 x64. Choose the file named `FilerSetup-<version>.exe`. Setup can upgrade the standard Folio installation in place. The first Filer package has no Windows publisher signature.
+[Windows 6.2.1 manual upgrade](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/v6.2.1) for Windows 10 or 11 x64. Save your work and close Filer. Run the installer over the standard installation to keep your settings. Windows may display an unknown-publisher warning because this build has no Authenticode signature.
+
+The maintenance release fixes gaps in multi-range and reverse printing, protects extraction destinations against concurrent changes and preserves jumps between selected pages. The signed in-app feed still points to [Windows 6.2.0](https://github.com/adhamsattorov17102010-creator/Filer/releases/tag/v6.2.0). The public verification key is unchanged. GitHub lists manual Windows upgrades and Android updates under pre-releases to keep the signed feed separate.
+
+For releases on the signed feed, choose the file named `FilerSetup-<version>.exe`. Setup can upgrade the standard Folio installation in place. The first Filer package has no Windows publisher signature.
 
 The first update-enabled copy must be installed manually. After that, open **Help → Check for updates** to check immediately, change the daily check setting, or review a new version. An update requires approval before download and again before opening Windows Setup. Save edits and allow active jobs to finish first.
 
@@ -33,6 +37,7 @@ Use CPython 3.12 in an isolated environment. Run commands from the repository ro
 ```sh
 python -m pip install -r requirements.txt
 python -B test_updates.py
+python -B test_maintenance.py
 ```
 
 The tests use simulated network responses, temporary settings and ephemeral keys. They never run an installer. The Windows shell, physical scanning, OS prompts and installation still need testing on Windows.
@@ -59,6 +64,8 @@ Install NSIS 3 and the ziglang 0.14.1 Python package to compile the Windows comp
 ```sh
 python -B Folio/source/installer.py --unsigned-test --output ../FilerTestSetup.exe
 ```
+
+To reproduce the manual Windows package from the restored inputs, run `python -B build_manual.py ../FilerSetup-6.2.1.exe` from the repository root. This keeps the public verification key and creates no signed update manifest. The package requires a manual install.
 
 ## Maintainer release process
 
